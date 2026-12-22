@@ -245,6 +245,7 @@ model Payment {
   @@unique([businessId, idempotencyKey])
   @@unique([businessId, providerReference])
   @@index([businessId, agreementId, status])
+  @@index([businessId, createdAt])
 }
 
 model PaymentCallback {

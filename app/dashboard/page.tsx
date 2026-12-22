@@ -377,6 +377,10 @@ export default async function DashboardPage() {
             <span><strong>Payments</strong><small>Provider receipts and reconciliation status</small></span>
             <span aria-hidden="true">→</span>
           </a>
+          <a className="dashboard-link-card" href="/dashboard/reports">
+            <span><strong>Reports</strong><small>Export a date-bounded payment ledger</small></span>
+            <span aria-hidden="true">→</span>
+          </a>
         </div>
         <div className="dashboard-link-grid">
           <section className="records-panel">
