@@ -23,6 +23,7 @@ export default function CustomerManager({
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("+254");
   const [email, setEmail] = useState("");
+  const [accountPassword, setAccountPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerRow | null>(
@@ -31,6 +32,7 @@ export default function CustomerManager({
   const [editFullName, setEditFullName] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [editEmail, setEditEmail] = useState("");
+  const [editAccountPassword, setEditAccountPassword] = useState("");
   const [editError, setEditError] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
@@ -42,7 +44,7 @@ export default function CustomerManager({
       const response = await fetch("/api/business/customers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ fullName, phone, email }),
+        body: JSON.stringify({ fullName, phone, email, accountPassword: accountPassword || undefined }),
       });
       if (!response.ok) {
         const result = (await response.json()) as { error?: string };
@@ -52,6 +54,7 @@ export default function CustomerManager({
       setFullName("");
       setPhone("+254");
       setEmail("");
+      setAccountPassword("");
       router.refresh();
     } catch {
       setError("Could not reach FonLock. Try again.");
@@ -65,6 +68,7 @@ export default function CustomerManager({
     setEditFullName(customer.fullName);
     setEditPhone(customer.phone);
     setEditEmail(customer.email ?? "");
+    setEditAccountPassword("");
     setEditError("");
   }
 
@@ -86,6 +90,7 @@ export default function CustomerManager({
             fullName: editFullName,
             phone: editPhone,
             email: editEmail,
+            accountPassword: editAccountPassword || undefined,
           }),
         },
       );
@@ -141,6 +146,18 @@ export default function CustomerManager({
             value={email}
           />
         </label>
+        {email ? (
+          <label className="form-field">
+            <span>Customer portal password <small>(12+ characters, optional)</small></span>
+            <input
+              autoComplete="new-password"
+              minLength={12}
+              onChange={(event) => setAccountPassword(event.target.value)}
+              type="password"
+              value={accountPassword}
+            />
+          </label>
+        ) : null}
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         <button className="button-primary form-submit" disabled={submitting}>
           {submitting ? "Saving..." : "Create customer"}
@@ -184,6 +201,18 @@ export default function CustomerManager({
                 value={editEmail}
               />
             </label>
+            {editEmail ? (
+              <label className="form-field">
+                <span>Reset portal password <small>(12+ characters, optional)</small></span>
+                <input
+                  autoComplete="new-password"
+                  minLength={12}
+                  onChange={(event) => setEditAccountPassword(event.target.value)}
+                  type="password"
+                  value={editAccountPassword}
+                />
+              </label>
+            ) : null}
             {editError ? (
               <p className="form-error" role="alert">{editError}</p>
             ) : null}
