@@ -52,6 +52,10 @@ export default async function DevicesPage() {
             storageEncryptionStatusReported: true,
             networkConnectedReported: true,
             appCapabilities: true,
+            deviceAdminActive: true,
+            deviceAdminActivatedAt: true,
+            deviceAdminPolicies: true,
+            deviceAdminLastEvent: true,
             checkedAt: true,
           },
         },
@@ -69,6 +73,7 @@ export default async function DevicesPage() {
     createdAt: device.createdAt.toISOString(),
     deviceReports: device.deviceReports.map((report) => ({
       ...report,
+      deviceAdminActivatedAt: report.deviceAdminActivatedAt?.toISOString() ?? null,
       checkedAt: report.checkedAt.toISOString(),
     })),
   }));

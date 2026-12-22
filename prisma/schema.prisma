@@ -392,6 +392,10 @@ model DeviceReport {
   storageEncryptionStatusReported  String?
   networkConnectedReported         Boolean?
   appCapabilities                  String[] @default([])
+  deviceAdminActive                Boolean?
+  deviceAdminActivatedAt           DateTime?
+  deviceAdminPolicies              String[] @default([])
+  deviceAdminLastEvent             String?
   checkedAt                        DateTime @default(now())
 
   business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
