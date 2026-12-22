@@ -4,9 +4,35 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val releaseStoreFile = System.getenv("FONLOCK_RELEASE_STORE_FILE")
+val releaseStorePassword = System.getenv("FONLOCK_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = System.getenv("FONLOCK_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("FONLOCK_RELEASE_KEY_PASSWORD")
+val releaseSigningValues = listOf(
+    releaseStoreFile,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+)
+val releaseSigningConfigured = releaseSigningValues.all { !it.isNullOrBlank() }
+if (!releaseSigningConfigured && releaseSigningValues.any { !it.isNullOrBlank() }) {
+    throw GradleException("Provide all four FONLOCK_RELEASE_* signing variables or none.")
+}
+
 android {
     namespace = "com.fonlock.mobile"
     compileSdk = 35
+
+    if (releaseSigningConfigured) {
+        signingConfigs {
+            create("fonlockRelease") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
 
     defaultConfig {
         applicationId = "com.fonlock.mobile"
@@ -14,6 +40,14 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+    }
+
+    buildTypes {
+        getByName("release") {
+            if (releaseSigningConfigured) {
+                signingConfig = signingConfigs.getByName("fonlockRelease")
+            }
+        }
     }
 
     buildFeatures {

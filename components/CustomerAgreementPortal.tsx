@@ -44,6 +44,7 @@ type PortalData = {
       status: string;
     }>;
     payments: Array<{
+      id: string;
       amount: string;
       status: string;
       receipt: string | null;
@@ -255,12 +256,22 @@ export default function CustomerAgreementPortal({ token }: { token: string }) {
                 <table className="data-table">
                   <thead><tr><th>Date</th><th>Amount</th><th>Status</th><th>Receipt</th></tr></thead>
                   <tbody>
-                    {data.agreement.payments.map((payment, index) => (
-                      <tr key={`${payment.createdAt}-${index}`}>
+                    {data.agreement.payments.map((payment) => (
+                      <tr key={payment.id}>
                         <td>{new Date(payment.createdAt).toLocaleDateString("en-KE")}</td>
                         <td>KES {payment.amount}</td>
                         <td>{payment.status}</td>
-                        <td>{payment.receipt ?? "—"}</td>
+                        <td>
+                          {payment.status === "CONFIRMED" && payment.confirmedAt ? (
+                            <a
+                              href={`/portal/${encodeURIComponent(token)}/receipt/${payment.id}`}
+                            >
+                              Save receipt
+                            </a>
+                          ) : (
+                            payment.receipt ?? "—"
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

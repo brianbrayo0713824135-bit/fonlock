@@ -76,6 +76,7 @@ export async function GET(
             orderBy: { createdAt: "desc" },
             take: 20,
             select: {
+              id: true,
               amount: true,
               status: true,
               providerReference: true,
