@@ -617,10 +617,11 @@ class MainActivity : ComponentActivity() {
 
     private fun validatedBaseUrl(value: String): String? {
         val parsed = Uri.parse(value.trim())
+        val host = parsed.host?.lowercase() ?: return null
         if (
             parsed.scheme != "https" ||
-            parsed.host.isNullOrBlank() ||
-            parsed.host.lowercase() !in ALLOWED_API_HOSTS ||
+            host.isBlank() ||
+            host !in ALLOWED_API_HOSTS ||
             parsed.port != -1 ||
             parsed.userInfo != null ||
             parsed.query != null ||
@@ -629,7 +630,7 @@ class MainActivity : ComponentActivity() {
         ) {
             return null
         }
-        return "https://${parsed.host.lowercase()}"
+        return "https://$host"
     }
 
     private fun postJson(
