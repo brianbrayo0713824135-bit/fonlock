@@ -360,7 +360,7 @@ h1 span { color: var(--blue); }
 .portal-payment-message { color: var(--ink); font-size: 13px; line-height: 1.5; }
 
 @media (max-width: 760px) {
-  .topbar { height: 70px; padding: 0 22px;     .portal-summary { grid-template-columns: 1fr; }
+  .portal-summary { grid-template-columns: 1fr; }
   .topbar { height: 70px; padding: 0 22px; }
   .topbar-note { display: none; }
   .nav-actions { gap: 12px; }
@@ -537,4 +537,70 @@ h1 span { color: var(--blue); }
 @media (max-width: 560px) {
   .staff-fields { grid-template-columns: 1fr; }
   .staff-fields .form-field:last-child { grid-column: auto; }
+}
+
+.public-site { overflow-x: hidden; }
+.public-site .topbar { gap: 24px; }
+.public-site .nav-actions { flex-wrap: wrap; justify-content: flex-end; }
+.public-hero { padding-top: 84px; }
+.hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 22px; margin-top: 24px; }
+.hero-actions .text-link { margin-top: 0; }
+.public-hero-art { background: radial-gradient(circle at 65% 20%, #fff, transparent 30%), linear-gradient(145deg, #edf4ff, #dde8fb); }
+.hero-dashboard-card {
+  width: min(78%, 390px);
+  padding: 28px;
+  border: 1px solid rgba(57,121,237,.16);
+  border-radius: 18px;
+  background: rgba(255,255,255,.94);
+  box-shadow: 0 24px 70px rgba(20,42,78,.16);
+}
+.hero-dashboard-card p { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+.hero-dashboard-card strong { display: block; color: var(--navy); font-size: 22px; line-height: 1.25; }
+.hero-dashboard-card small { color: var(--muted); }
+.hero-dashboard-meter { height: 8px; margin: 26px 0 16px; overflow: hidden; border-radius: 20px; background: #edf1f7; }
+.hero-dashboard-meter span { display: block; width: 72%; height: 100%; border-radius: inherit; background: var(--blue); }
+.public-section { max-width: 1124px; margin: 0 auto; padding: 78px 28px; scroll-margin-top: 24px; }
+.public-feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.public-feature-grid .principle { min-height: 150px; }
+.public-process { max-width: none; padding-left: max(calc((100vw - 1124px)/2), 28px); padding-right: max(calc((100vw - 1124px)/2), 28px); background: var(--surface); }
+.process-list { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.process-list li { min-height: 145px; padding: 22px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.process-list strong, .process-list span { display: block; }
+.process-list strong { color: var(--navy); }
+.process-list span { margin-top: 10px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.public-benefits { display: grid; grid-template-columns: 1fr 1fr; gap: 60px; align-items: start; }
+.public-benefits h2 { color: var(--navy); }
+.public-benefits ul { display: grid; gap: 14px; margin: 0; padding-left: 20px; color: var(--muted); line-height: 1.6; }
+.apk-section { display: grid; grid-template-columns: 1fr 1fr; gap: 34px; align-items: center; border: 1px solid var(--line); border-radius: 18px; background: #fbfcff; }
+.apk-section h2 { margin: 8px 0; color: var(--navy); }
+.apk-section code { font-family: Consolas, monospace; }
+.apk-status { padding: 22px; border: 1px solid #dce6f7; border-radius: 12px; background: #fff; }
+.apk-status strong { color: var(--navy); }
+.apk-status p { color: var(--muted); font-size: 13px; line-height: 1.65; }
+.release-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+.release-grid div { padding: 20px; border: 1px solid var(--line); border-radius: 12px; }
+.release-grid strong { color: var(--navy); }
+.release-grid p { color: var(--muted); font-size: 13px; line-height: 1.6; }
+.faq-list { display: grid; gap: 10px; }
+.faq-list details { border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.faq-list summary { padding: 17px; cursor: pointer; color: var(--navy); font-weight: 700; }
+.faq-list details p { margin: 0; padding: 0 17px 17px; color: var(--muted); line-height: 1.65; }
+.support-section { display: flex; align-items: center; justify-content: space-between; gap: 24px; border-top: 1px solid var(--line); }
+.support-section h2 { color: var(--navy); }
+
+@media (max-width: 760px) {
+  .public-site .topbar { height: auto; min-height: 70px; padding: 12px 16px; }
+  .public-site .topbar .nav-actions .nav-login { display: none; }
+  .public-hero { padding-top: 54px; }
+  .public-feature-grid, .public-benefits, .apk-section, .release-grid { grid-template-columns: 1fr; }
+  .process-list { grid-template-columns: 1fr 1fr; }
+  .public-benefits { gap: 28px; }
+  .support-section { align-items: flex-start; flex-direction: column; }
+}
+
+@media (max-width: 420px) {
+  .process-list { grid-template-columns: 1fr; }
+  .public-section { padding-left: 18px; padding-right: 18px; }
+  .hero-actions { align-items: stretch; flex-direction: column; }
+  .hero-actions .button-primary { width: 100%; }
 }
