@@ -23,6 +23,14 @@ export default function CustomerManager({
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [editingCustomer, setEditingCustomer] = useState<CustomerRow | null>(
+    null,
+  );
+  const [editFullName, setEditFullName] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editError, setEditError] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -47,6 +55,49 @@ export default function CustomerManager({
       setError("Could not reach FonLock. Try again.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function startEditing(customer: CustomerRow) {
+    setEditingCustomer(customer);
+    setEditFullName(customer.fullName);
+    setEditPhone(customer.phone);
+    setEditEmail(customer.email ?? "");
+    setEditError("");
+  }
+
+  async function saveEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingCustomer) {
+      return;
+    }
+
+    setEditError("");
+    setSavingEdit(true);
+    try {
+      const response = await fetch(
+        `/api/business/customers/${editingCustomer.id}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            fullName: editFullName,
+            phone: editPhone,
+            email: editEmail,
+          }),
+        },
+      );
+      if (!response.ok) {
+        const result = (await response.json()) as { error?: string };
+        setEditError(result.error ?? "Customer could not be updated.");
+        return;
+      }
+      setEditingCustomer(null);
+      router.refresh();
+    } catch {
+      setEditError("Could not reach FonLock. Try again.");
+    } finally {
+      setSavingEdit(false);
     }
   }
 
@@ -95,13 +146,65 @@ export default function CustomerManager({
 
       <section className="records-panel" aria-labelledby="customer-list-title">
         <h2 id="customer-list-title">Customers</h2>
+        {editingCustomer ? (
+          <form className="customer-edit-form" onSubmit={saveEdit}>
+            <label className="form-field">
+              <span>Full name</span>
+              <input
+                autoComplete="name"
+                maxLength={120}
+                onChange={(event) => setEditFullName(event.target.value)}
+                required
+                value={editFullName}
+              />
+            </label>
+            <label className="form-field">
+              <span>Phone number</span>
+              <input
+                autoComplete="tel"
+                maxLength={13}
+                onChange={(event) => setEditPhone(event.target.value)}
+                pattern={/^\+254[17]\d{8}$/.source}
+                required
+                type="tel"
+                value={editPhone}
+              />
+            </label>
+            <label className="form-field">
+              <span>Email <small>(optional)</small></span>
+              <input
+                autoComplete="email"
+                maxLength={254}
+                onChange={(event) => setEditEmail(event.target.value)}
+                type="email"
+                value={editEmail}
+              />
+            </label>
+            {editError ? (
+              <p className="form-error" role="alert">{editError}</p>
+            ) : null}
+            <div className="customer-edit-actions">
+              <button className="button-primary" disabled={savingEdit}>
+                {savingEdit ? "Saving..." : "Save changes"}
+              </button>
+              <button
+                className="text-button"
+                disabled={savingEdit}
+                onClick={() => setEditingCustomer(null)}
+                type="button"
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        ) : null}
         {customers.length === 0 ? (
           <p className="empty-state">No customers have been added.</p>
         ) : (
           <div className="table-wrap">
             <table className="data-table">
               <thead>
-                <tr><th>Customer</th><th>Phone</th><th>Reference</th><th>Added</th></tr>
+                <tr><th>Customer</th><th>Phone</th><th>Reference</th><th>Added</th><th>Action</th></tr>
               </thead>
               <tbody>
                 {customers.map((customer) => (
@@ -110,6 +213,16 @@ export default function CustomerManager({
                     <td>{customer.phone}</td>
                     <td>{customer.reference}</td>
                     <td>{new Date(customer.createdAt).toLocaleDateString("en-KE")}</td>
+                    <td>
+                      <button
+                        aria-label={`Edit customer ${customer.fullName}`}
+                        className="text-button"
+                        onClick={() => startEditing(customer)}
+                        type="button"
+                      >
+                        Edit
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

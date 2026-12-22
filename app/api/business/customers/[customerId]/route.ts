@@ -1,0 +1,107 @@
+import { NextRequest, NextResponse } from "next/server";
+import { hasTrustedOrigin } from "@/lib/auth";
+import { parseCustomerInput } from "@/lib/customer";
+import { prisma } from "@/lib/prisma";
+import { readBoundedJson } from "@/lib/request-body";
+import { getTenantActor } from "@/lib/tenant-api";
+
+export const runtime = "nodejs";
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+type RouteContext = {
+  params: Promise<{ customerId: string }>;
+};
+
+function errorResponse(message: string, status: number): NextResponse {
+  return NextResponse.json(
+    { error: message },
+    { status, headers: { "Cache-Control": "no-store" } },
+  );
+}
+
+export async function PUT(
+  request: NextRequest,
+  routeContext: RouteContext,
+): Promise<NextResponse> {
+  const access = await getTenantActor(request);
+  if (!access.ok) {
+    return errorResponse(
+      access.status === 401 ? "Authentication required." : "Forbidden.",
+      access.status,
+    );
+  }
+  if (!hasTrustedOrigin(request)) {
+    return errorResponse("Request origin is not allowed.", 403);
+  }
+
+  const { customerId } = await routeContext.params;
+  if (!UUID_PATTERN.test(customerId)) {
+    return errorResponse("Customer ID is invalid.", 400);
+  }
+  if (
+    request.headers
+      .get("content-type")
+      ?.split(";")[0]
+      .trim()
+      .toLowerCase() !== "application/json"
+  ) {
+    return errorResponse("Expected an application/json request.", 415);
+  }
+
+  const body = await readBoundedJson(request);
+  if (body.kind === "too-large") {
+    return errorResponse("Request body is too large.", 413);
+  }
+  if (body.kind !== "ok") {
+    return errorResponse("Request body must be valid JSON.", 400);
+  }
+  const customerInput = parseCustomerInput(body.value);
+  if (!customerInput) {
+    return errorResponse("Customer fields are invalid.", 400);
+  }
+
+  const result = await prisma.$transaction(async (transaction) => {
+    const updated = await transaction.customer.updateMany({
+      where: {
+        id: customerId,
+        businessId: access.actor.businessId,
+      },
+      data: customerInput,
+    });
+    if (updated.count !== 1) {
+      return null;
+    }
+
+    await transaction.auditLog.create({
+      data: {
+        businessId: access.actor.businessId,
+        actorId: access.actor.userId,
+        action: "CUSTOMER_UPDATED",
+        targetType: "CUSTOMER",
+        targetId: customerId,
+      },
+    });
+    return transaction.customer.findFirst({
+      where: {
+        id: customerId,
+        businessId: access.actor.businessId,
+      },
+      select: {
+        id: true,
+        fullName: true,
+        phone: true,
+        email: true,
+        reference: true,
+        createdAt: true,
+      },
+    });
+  });
+  if (!result) {
+    return errorResponse("Customer not found.", 404);
+  }
+
+  return NextResponse.json(result, {
+    headers: { "Cache-Control": "no-store" },
+  });
+}

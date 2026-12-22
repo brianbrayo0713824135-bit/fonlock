@@ -435,6 +435,8 @@ h1 span { color: var(--blue); }
 .manager-layout { display: grid; grid-template-columns: minmax(260px, 320px) minmax(0, 1fr); align-items: start; gap: 18px; }
 .manager-form, .records-panel { padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
 .manager-form { display: grid; gap: 15px; }
+.customer-edit-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 15px 0; }
+.customer-edit-actions { display: flex; align-items: center; gap: 12px; }
 .manager-form h2, .records-panel h2 { margin: 0 0 4px; color: var(--navy); font: 700 16px "Segoe UI", Arial, sans-serif; }
 .records-panel { min-width: 0; }
 .records-panel > .table-wrap { margin-top: 15px; }
@@ -443,4 +445,5 @@ h1 span { color: var(--blue); }
 
 @media (max-width: 900px) {
   .manager-layout { grid-template-columns: 1fr; }
+  .customer-edit-form { grid-template-columns: 1fr; }
 }

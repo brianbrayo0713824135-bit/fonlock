@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { hasTrustedOrigin } from "@/lib/auth";
 import { getTenantActor } from "@/lib/tenant-api";
 import { prisma } from "@/lib/prisma";
+import { parseCustomerInput } from "@/lib/customer";
 import { readBoundedJson } from "@/lib/request-body";
 
 export const runtime = "nodejs";
@@ -85,40 +86,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (result.kind === "invalid") {
     return errorResponse("Request body must be valid JSON.", 400);
   }
-  if (
-    typeof result.value !== "object" ||
-    result.value === null ||
-    Array.isArray(result.value)
-  ) {
-    return errorResponse("Request body must be an object.", 400);
-  }
-
-  const input = result.value as {
-    fullName?: unknown;
-    phone?: unknown;
-    email?: unknown;
-  };
-  if (
-    typeof input.fullName !== "string" ||
-    typeof input.phone !== "string" ||
-    (input.email !== undefined && typeof input.email !== "string")
-  ) {
-    return errorResponse("Customer fields are invalid.", 400);
-  }
-
-  const fullName = input.fullName.trim();
-  const phone = input.phone.trim();
-  const email =
-    typeof input.email === "string" && input.email.trim()
-      ? input.email.trim().toLowerCase()
-      : null;
-  if (
-    fullName.length < 2 ||
-    fullName.length > 120 ||
-    !/^\+254[17]\d{8}$/.test(phone) ||
-    (email !== null &&
-      (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))
-  ) {
+  const customerInput = parseCustomerInput(result.value);
+  if (!customerInput) {
     return errorResponse("Customer fields are invalid.", 400);
   }
 
@@ -127,9 +96,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const created = await transaction.customer.create({
       data: {
         businessId: access.actor.businessId,
-        fullName,
-        phone,
-        email,
+        ...customerInput,
         reference,
       },
       select: {
