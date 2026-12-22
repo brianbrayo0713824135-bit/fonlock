@@ -104,6 +104,9 @@ model Business {
   callbacks  PaymentCallback[]
   enrolments DeviceEnrolment[]
   commands   DeviceCommand[]
+  deviceReports DeviceReport[]
+  agreementInvitations AgreementInvitation[]
+  deviceCredentials DeviceCredential[]
   notifications Notification[]
   subscription Subscription?
   auditLogs  AuditLog[]
@@ -167,6 +170,8 @@ model Device {
   agreements FinancingAgreement[]
   enrolments DeviceEnrolment[]
   commands   DeviceCommand[]
+  deviceReports DeviceReport[]
+  credentials DeviceCredential[]
   policy     DevicePolicy?
 
   @@unique([businessId, id])
@@ -190,6 +195,8 @@ model FinancingAgreement {
   endsAt           DateTime?
   gracePeriodDays  Int             @default(0)
   status           AgreementStatus @default(DRAFT)
+  customerAcceptedAt DateTime?
+  customerConsentVersion String?
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
 
@@ -199,10 +206,27 @@ model FinancingAgreement {
   payments Payment[]
   activationCodes ActivationCode[]
   instalments Instalment[]
+  invitations AgreementInvitation[]
 
   @@unique([businessId, agreementNumber])
   @@unique([businessId, id])
   @@index([businessId, status])
+}
+
+model AgreementInvitation {
+  id         String    @id @default(uuid()) @db.Uuid
+  businessId String    @db.Uuid
+  agreementId String   @db.Uuid
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  business  Business           @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  agreement FinancingAgreement @relation(fields: [businessId, agreementId], references: [businessId, id], onDelete: Restrict)
+
+  @@index([businessId, agreementId, expiresAt])
 }
 
 model ActivationCode {
@@ -305,6 +329,7 @@ model DeviceEnrolment {
   businessId  String         @db.Uuid
   deviceId    String         @db.Uuid
   method      EnrolmentMethod
+  consentVersion String      @default("fonlock-device-reporting-v2")
   consentedAt DateTime
   enrolledAt  DateTime?
   endedAt     DateTime?
@@ -314,6 +339,43 @@ model DeviceEnrolment {
   device   Device   @relation(fields: [businessId, deviceId], references: [businessId, id], onDelete: Restrict)
 
   @@index([businessId, deviceId, createdAt])
+}
+
+model DeviceCredential {
+  id         String    @id @default(uuid()) @db.Uuid
+  businessId String    @db.Uuid
+  deviceId   String    @db.Uuid
+  tokenHash  String    @unique
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  device   Device   @relation(fields: [businessId, deviceId], references: [businessId, id], onDelete: Restrict)
+
+  @@index([businessId, deviceId, revokedAt])
+}
+
+model DeviceReport {
+  id                               String   @id @default(uuid()) @db.Uuid
+  businessId                       String   @db.Uuid
+  deviceId                         String   @db.Uuid
+  manufacturer                     String?
+  model                            String?
+  androidVersion                   String?
+  androidApiLevel                  Int?
+  appVersion                       String?
+  deviceOwnerReported              Boolean?
+  secureLockScreenReported         Boolean?
+  storageEncryptionStatusReported  String?
+  networkConnectedReported         Boolean?
+  appCapabilities                  String[] @default([])
+  checkedAt                        DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  device   Device   @relation(fields: [businessId, deviceId], references: [businessId, id], onDelete: Restrict)
+
+  @@index([businessId, deviceId, checkedAt])
 }
 
 model DevicePolicy {

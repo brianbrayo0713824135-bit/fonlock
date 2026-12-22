@@ -1,7 +1,12 @@
 package com.fonlock.mobile
 
+import android.app.KeyguardManager
 import android.app.admin.DevicePolicyManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -11,20 +16,56 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
     private var isDeviceOwner by mutableStateOf(false)
+    private var apiBaseUrl by mutableStateOf("")
+    private var activationCode by mutableStateOf("")
+    private var consentChecked by mutableStateOf(false)
+    private var hasDeviceCredential by mutableStateOf(false)
+    private var accountData by mutableStateOf<JSONObject?>(null)
+    private var paymentPhone by mutableStateOf("")
+    private var paymentAmount by mutableStateOf("")
+    private var paymentRequestKey by mutableStateOf<String?>(null)
+    private var paymentMessage by mutableStateOf("")
+    private var isWorking by mutableStateOf(false)
+    private var statusMessage by mutableStateOf("")
+    private lateinit var tokenStore: DeviceTokenStore
+    private val executor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        tokenStore = DeviceTokenStore(this)
+        val savedBaseUrl = getPreferences(MODE_PRIVATE)
+            .getString("apiBaseUrl", DEFAULT_API_BASE_URL) ?: DEFAULT_API_BASE_URL
+        apiBaseUrl = if (validatedBaseUrl(savedBaseUrl) == null) {
+            DEFAULT_API_BASE_URL
+        } else {
+            savedBaseUrl
+        }
+        hasDeviceCredential = tokenStore.hasToken()
+
         setContent {
             MaterialTheme {
                 Surface(
@@ -34,45 +75,242 @@ class MainActivity : ComponentActivity() {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
                             .padding(24.dp),
                         verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.Start,
                     ) {
                         Text(
                             text = "FonLock",
                             style = MaterialTheme.typography.headlineLarge,
                         )
-                        Spacer(modifier = Modifier.height(24.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                         Text(
-                            text = "Device management status",
+                            text = if (hasDeviceCredential) {
+                                "Customer financing account"
+                            } else {
+                                "Set up device reporting"
+                            },
                             style = MaterialTheme.typography.titleLarge,
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = if (isDeviceOwner) {
-                                "This app is enrolled as the device owner."
+                                "This device locally reports FonLock as its device owner."
                             } else {
-                                "This app is not enrolled as the device owner."
+                                "This device locally reports FonLock is not its device owner."
                             },
                             style = MaterialTheme.typography.bodyLarge,
                         )
-                        Spacer(modifier = Modifier.height(24.dp))
-                        Text(
-                            text = "Consent and supported enrollment",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            modifier = Modifier.fillMaxWidth(),
-                            text = "FonLock cannot enroll or restrict a phone by itself. " +
-                                "Management requires authorized Android Enterprise " +
-                                "provisioning and the device owner's informed consent. " +
-                                "This app currently reports enrollment status only and " +
-                                "does not lock, suspend, or limit device use.",
+                            text = "FonLock management mode: reporting only. No lock, app suspension, or remote restriction commands are supported.",
                             style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        OutlinedTextField(
+                            value = apiBaseUrl,
+                            onValueChange = {
+                                apiBaseUrl = it
+                                getPreferences(MODE_PRIVATE).edit()
+                                    .putString("apiBaseUrl", it)
+                                    .apply()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("FonLock server URL (HTTPS)") },
+                            singleLine = true,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        if (!hasDeviceCredential) {
+                            OutlinedTextField(
+                                value = activationCode,
+                                onValueChange = { activationCode = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("One-time activation code") },
+                                singleLine = true,
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            androidx.compose.foundation.layout.Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = consentChecked,
+                                    onCheckedChange = { consentChecked = it },
+                                )
+                                Text(
+                                    text = "I consent to sharing the device model, Android/app versions, device-owner status, screen-lock and storage-encryption state, network connectivity, and FonLock app features. These diagnostics are self-reported, not independently verified.",
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                            Button(
+                                onClick = { enrollDevice() },
+                                enabled = !isWorking && consentChecked && activationCode.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(if (isWorking) "Working…" else "Activate reporting")
+                            }
+                        } else {
+                            val account = accountData
+                            if (account === null) {
+                                Text("Loading the account for this enrolled device…")
+                            } else {
+                                val customer = account.optJSONObject("customer")
+                                val business = account.optJSONObject("business")
+                                val agreement = account.optJSONObject("agreement")
+                                val balance = account.optJSONObject("balance")
+                                val nextInstalment = account.optJSONObject("nextInstalment")
+                                val device = account.optJSONObject("device")
+                                val latestReport = device?.optJSONObject("latestReport")
+
+                                Text("Customer: ${customer?.optString("fullName").orEmpty()}")
+                                Text("Business: ${business?.optString("name").orEmpty()}")
+                                Text("Agreement: ${agreement?.optString("agreementNumber").orEmpty()}")
+                                Text("Status: ${agreement?.optString("status").orEmpty()}")
+                                Text("Original price: KES ${agreement?.optString("originalPrice").orEmpty()}")
+                                Text("Deposit: KES ${agreement?.optString("deposit").orEmpty()}")
+                                Text("Financed amount: KES ${agreement?.optString("financedAmount").orEmpty()}")
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    "Outstanding: KES ${balance?.optString("outstanding").orEmpty()}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text("Paid toward financing: KES ${balance?.optString("paid").orEmpty()}")
+                                Text("Progress: ${balance?.optInt("progressPercent") ?: 0}%")
+                                if (nextInstalment !== null) {
+                                    Text(
+                                        "Next instalment: KES ${nextInstalment.optString("remainingAmount")} " +
+                                            "due ${nextInstalment.optString("dueAt").take(10)} " +
+                                            "(${nextInstalment.optString("status")})",
+                                    )
+                                } else {
+                                    Text("No instalment balance is currently outstanding.")
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text("M-Pesa payment", style = MaterialTheme.typography.titleMedium)
+                                if (
+                                    agreement?.optString("status") == "ACTIVE" &&
+                                    balance?.optString("outstanding")?.let { it != "0.00" } == true
+                                ) {
+                                    OutlinedTextField(
+                                        value = paymentPhone,
+                                        onValueChange = { paymentPhone = it },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("Kenyan M-Pesa number") },
+                                        singleLine = true,
+                                    )
+                                    OutlinedTextField(
+                                        value = paymentAmount,
+                                        onValueChange = { paymentAmount = it },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("Amount in whole KES") },
+                                        singleLine = true,
+                                    )
+                                    Button(
+                                        onClick = { requestPayment() },
+                                        enabled = !isWorking &&
+                                            agreement.optString("id").isNotBlank() &&
+                                            paymentPhone.isNotBlank() &&
+                                            paymentAmount.isNotBlank(),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Text("Request M-Pesa prompt")
+                                    }
+                                } else {
+                                    Text("No payment request is available for this agreement.")
+                                }
+                                if (paymentMessage.isNotBlank()) {
+                                    Text(paymentMessage, style = MaterialTheme.typography.bodyMedium)
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text("Instalment schedule", style = MaterialTheme.typography.titleMedium)
+                                val instalments = account.optJSONArray("instalments")
+                                if (instalments != null) {
+                                    for (index in 0 until instalments.length()) {
+                                        val item = instalments.optJSONObject(index) ?: continue
+                                        Text(
+                                            "#${item.optInt("sequence")} · " +
+                                                "KES ${item.optString("remainingAmount")} · " +
+                                                "${item.optString("status")} · " +
+                                                item.optString("dueAt").take(10),
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text("Recent payments", style = MaterialTheme.typography.titleMedium)
+                                val payments = account.optJSONArray("payments")
+                                if (payments == null || payments.length() == 0) {
+                                    Text("No payments recorded.")
+                                } else {
+                                    for (index in 0 until payments.length()) {
+                                        val payment = payments.optJSONObject(index) ?: continue
+                                        Text(
+                                            "KES ${payment.optString("amount")} · " +
+                                                "${payment.optString("status")} · " +
+                                                payment.optString("createdAt").take(10),
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text("Device report", style = MaterialTheme.typography.titleMedium)
+                                if (latestReport === null) {
+                                    Text("No diagnostic report recorded yet.")
+                                } else {
+                                    Text(
+                                        "Reported model: ${latestReport.optString("manufacturer")} " +
+                                            latestReport.optString("model"),
+                                    )
+                                    Text("Reported Android: ${latestReport.optString("androidVersion")}")
+                                    Text("Device owner: ${latestReport.opt("deviceOwnerReported") ?: "Unknown"}")
+                                    Text("Secure screen lock: ${latestReport.opt("secureLockScreenReported") ?: "Unknown"}")
+                                    Text("Storage encryption: ${latestReport.optString("storageEncryptionStatusReported", "Unknown")}")
+                                    Text("These device diagnostics are not independently verified.")
+                                }
+                                val supportPhone = business?.optString("phone").orEmpty()
+                                if (supportPhone.isNotBlank() && supportPhone != "null") {
+                                    Text("Business support: $supportPhone")
+                                }
+                            }
+                            Button(
+                                onClick = { loadAccount() },
+                                enabled = !isWorking,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Refresh account")
+                            }
+                            Button(
+                                onClick = { sendCheckIn() },
+                                enabled = !isWorking,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Send device status report")
+                            }
+                            Button(
+                                onClick = { logoutDevice() },
+                                enabled = !isWorking,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Log out and remove device access")
+                            }
+                        }
+                        if (statusMessage.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = statusMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(20.dp))
+                        Text(
+                            text = "Activation requires a code issued for a customer-accepted agreement. This app is not an Android Enterprise provisioning wizard. FonLock does not lock or restrict this phone, and emergency access remains under Android's control. FonLock does not collect location, contacts, app usage, IMEI, or serial number.",
+                            style = MaterialTheme.typography.bodySmall,
                         )
                     }
                 }
             }
+        }
+        if (hasDeviceCredential) {
+            loadAccount()
         }
     }
 
@@ -80,5 +318,389 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         val policyManager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
         isDeviceOwner = policyManager.isDeviceOwnerApp(packageName)
+    }
+
+    override fun onDestroy() {
+        executor.shutdown()
+        super.onDestroy()
+    }
+
+    private fun enrollDevice() {
+        val baseUrl = validatedBaseUrl(apiBaseUrl)
+        if (baseUrl == null) {
+            statusMessage = "Enter a valid HTTPS server URL without a path or query."
+            return
+        }
+        val code = activationCode.trim()
+        isWorking = true
+        statusMessage = ""
+        executor.execute {
+            var credential: String? = null
+            try {
+                val response = postJson(
+                    "$baseUrl/api/device/enroll",
+                    JSONObject()
+                        .put("code", code)
+                        .put("consent", true)
+                        .put("consentVersion", "fonlock-device-reporting-v2"),
+                )
+                val newCredential = response.optString("deviceCredential")
+                if (newCredential.length != 43) {
+                    throw IOException("The server returned an invalid device credential.")
+                }
+                credential = newCredential
+                tokenStore.saveToken(newCredential)
+                runOnUiThread {
+                    hasDeviceCredential = true
+                    activationCode = ""
+                    consentChecked = false
+                    statusMessage = "Activation succeeded. Loading your financing account…"
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusMessage = "Activation failed: ${error.message ?: "Unexpected error"}"
+                }
+                runOnUiThread { isWorking = false }
+                return@execute
+            }
+
+            try {
+                val activeCredential = credential
+                    ?: throw IOException("The device credential is unavailable.")
+                postJson(
+                    "$baseUrl/api/device/check-in",
+                    buildDeviceReport(),
+                    activeCredential,
+                )
+                val account = getJson(
+                    "$baseUrl/api/device/account",
+                    activeCredential,
+                )
+                runOnUiThread {
+                    accountData = account
+                    statusMessage = "Reporting-only device access is active. No restrictions were applied."
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusMessage =
+                        "Activation succeeded, but the account could not load: ${error.message ?: "Try refresh."}"
+                }
+            } finally {
+                runOnUiThread { isWorking = false }
+            }
+        }
+    }
+
+    private fun sendCheckIn() {
+        val baseUrl = validatedBaseUrl(apiBaseUrl)
+        if (baseUrl == null) {
+            statusMessage = "Enter a valid HTTPS server URL without a path or query."
+            return
+        }
+        val credential = try {
+            tokenStore.readToken()
+        } catch (error: Exception) {
+            statusMessage = "Stored device credential could not be opened. Re-enrol using a new code."
+            return
+        }
+        if (credential == null) {
+            hasDeviceCredential = false
+            statusMessage = "No device credential is stored. Ask the business for a new activation code."
+            return
+        }
+
+        isWorking = true
+        statusMessage = ""
+        executor.execute {
+            try {
+                val response = postJson(
+                    "$baseUrl/api/device/check-in",
+                    buildDeviceReport(),
+                    credential,
+                )
+                val account = getJson("$baseUrl/api/device/account", credential)
+                runOnUiThread {
+                    accountData = account
+                    statusMessage = "Status received: ${response.optString("status")}. Server mode is reporting only; no restrictions were applied."
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusMessage = "Check-in failed: ${error.message ?: "Unexpected error"}"
+                }
+            } finally {
+                runOnUiThread { isWorking = false }
+            }
+        }
+    }
+
+    private fun loadAccount() {
+        val baseUrl = validatedBaseUrl(apiBaseUrl)
+        if (baseUrl == null) {
+            statusMessage = "Use the FonLock production server URL."
+            return
+        }
+        val credential = try {
+            tokenStore.readToken()
+        } catch (error: Exception) {
+            statusMessage = "Stored device credential could not be opened. Ask the business for a new activation code."
+            return
+        }
+        if (credential == null) {
+            hasDeviceCredential = false
+            statusMessage = "No device credential is stored. Ask the business for a new activation code."
+            return
+        }
+
+        isWorking = true
+        statusMessage = ""
+        executor.execute {
+            try {
+                val account = getJson("$baseUrl/api/device/account", credential)
+                runOnUiThread {
+                    accountData = account
+                    statusMessage = ""
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusMessage = "Account could not be loaded: ${error.message ?: "Try again."}"
+                }
+            } finally {
+                runOnUiThread { isWorking = false }
+            }
+        }
+    }
+
+    private fun requestPayment() {
+        val baseUrl = validatedBaseUrl(apiBaseUrl)
+        if (baseUrl == null) {
+            paymentMessage = "Use the FonLock production server URL."
+            return
+        }
+        val credential = try {
+            tokenStore.readToken()
+        } catch (error: Exception) {
+            paymentMessage = "Stored device credential could not be opened."
+            return
+        }
+        if (credential == null) {
+            hasDeviceCredential = false
+            paymentMessage = "No device credential is stored. Ask the business for a new activation code."
+            return
+        }
+        val agreementId = accountData
+            ?.optJSONObject("agreement")
+            ?.optString("id")
+            .orEmpty()
+        if (agreementId.isBlank()) {
+            paymentMessage = "Load the financing account before requesting a payment."
+            return
+        }
+
+        val phone = paymentPhone.trim()
+        val amount = paymentAmount.trim()
+        val idempotencyKey = paymentRequestKey ?: UUID.randomUUID().toString()
+        paymentRequestKey = idempotencyKey
+        isWorking = true
+        paymentMessage = ""
+        executor.execute {
+            try {
+                val response = postJson(
+                    "$baseUrl/api/business/agreements/$agreementId/payments/mpesa",
+                    JSONObject().put("phone", phone).put("amount", amount),
+                    credential,
+                    idempotencyKey,
+                )
+                val account = getJson("$baseUrl/api/device/account", credential)
+                runOnUiThread {
+                    accountData = account
+                    paymentRequestKey = null
+                    paymentAmount = ""
+                    paymentMessage = if (response.optString("status") == "PENDING") {
+                        "M-Pesa prompt requested. Pending is not proof of payment; wait for confirmation."
+                    } else {
+                        "Payment status: ${response.optString("status")}."
+                    }
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    paymentMessage =
+                        "${error.message ?: "Payment request outcome is unknown."} Retry using the same request."
+                }
+            } finally {
+                runOnUiThread { isWorking = false }
+            }
+        }
+    }
+
+    private fun logoutDevice() {
+        val baseUrl = validatedBaseUrl(apiBaseUrl)
+        if (baseUrl == null) {
+            statusMessage = "Use the FonLock production server URL."
+            return
+        }
+        val credential = try {
+            tokenStore.readToken()
+        } catch (error: Exception) {
+            statusMessage = "Stored device credential could not be opened."
+            return
+        }
+        if (credential == null) {
+            hasDeviceCredential = false
+            return
+        }
+
+        isWorking = true
+        statusMessage = ""
+        executor.execute {
+            try {
+                postJson("$baseUrl/api/device/logout", JSONObject(), credential)
+                tokenStore.clear()
+                runOnUiThread {
+                    hasDeviceCredential = false
+                    accountData = null
+                    paymentRequestKey = null
+                    paymentAmount = ""
+                    paymentMessage = ""
+                    statusMessage =
+                        "Device access removed. Ask the business for a new activation code to reconnect."
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusMessage = "Device access could not be removed: ${error.message ?: "Try again."}"
+                }
+            } finally {
+                runOnUiThread { isWorking = false }
+            }
+        }
+    }
+
+    private fun buildDeviceReport(): JSONObject {
+        val policyManager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        val keyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        val connectivityManager =
+            getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = connectivityManager.activeNetwork
+        val capabilities = network?.let(connectivityManager::getNetworkCapabilities)
+        val encryptionStatus = try {
+            val status = policyManager.getStorageEncryptionStatus()
+            when {
+                status >= DevicePolicyManager.ENCRYPTION_STATUS_ACTIVE -> "ACTIVE"
+                status == DevicePolicyManager.ENCRYPTION_STATUS_INACTIVE -> "INACTIVE"
+                status == DevicePolicyManager.ENCRYPTION_STATUS_UNSUPPORTED -> "UNSUPPORTED"
+                else -> "UNKNOWN"
+            }
+        } catch (_: SecurityException) {
+            "UNKNOWN"
+        }
+        val appVersion = packageManager.getPackageInfo(packageName, 0).versionName
+        val appCapabilities = JSONArray()
+            .put("REPORTING_ONLY")
+            .put("CUSTOMER_ACCOUNT")
+            .put("MPESA_STK_REQUEST")
+
+        return JSONObject()
+            .put("manufacturer", Build.MANUFACTURER.take(80))
+            .put("model", Build.MODEL.take(120))
+            .put("androidVersion", Build.VERSION.RELEASE.take(32))
+            .put("androidApiLevel", Build.VERSION.SDK_INT)
+            .put("appVersion", (appVersion ?: "unknown").take(40))
+            .put("deviceOwnerReported", policyManager.isDeviceOwnerApp(packageName))
+            .put("secureLockScreenReported", keyguardManager.isDeviceSecure)
+            .put("storageEncryptionStatusReported", encryptionStatus)
+            .put(
+                "networkConnectedReported",
+                capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    == true,
+            )
+            .put("appCapabilities", appCapabilities)
+    }
+
+    private fun validatedBaseUrl(value: String): String? {
+        val parsed = Uri.parse(value.trim())
+        val host = parsed.host?.lowercase() ?: return null
+        if (
+            parsed.scheme != "https" ||
+            host.isBlank() ||
+            host !in ALLOWED_API_HOSTS ||
+            parsed.port != -1 ||
+            parsed.userInfo != null ||
+            parsed.query != null ||
+            parsed.fragment != null ||
+            (parsed.path.orEmpty().isNotBlank() && parsed.path != "/")
+        ) {
+            return null
+        }
+        return "https://$host"
+    }
+
+    private fun postJson(
+        endpoint: String,
+        payload: JSONObject,
+        bearerToken: String? = null,
+        idempotencyKey: String? = null,
+    ): JSONObject {
+        val connection = URL(endpoint).openConnection() as HttpURLConnection
+        connection.requestMethod = "POST"
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 15_000
+        connection.instanceFollowRedirects = false
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        if (bearerToken != null) {
+            connection.setRequestProperty("Authorization", "Bearer $bearerToken")
+        }
+        if (idempotencyKey != null) {
+            connection.setRequestProperty("Idempotency-Key", idempotencyKey)
+        }
+        try {
+            connection.outputStream.use { output ->
+                output.write(payload.toString().toByteArray(Charsets.UTF_8))
+            }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+            val responseBody = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            val response = if (responseBody.isBlank()) JSONObject() else JSONObject(responseBody)
+            if (status !in 200..299) {
+                throw IOException(response.optString("error", "Request failed with HTTP $status."))
+            }
+            return response
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun getJson(endpoint: String, bearerToken: String): JSONObject {
+        val connection = URL(endpoint).openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 15_000
+        connection.instanceFollowRedirects = false
+        connection.setRequestProperty("Authorization", "Bearer $bearerToken")
+        try {
+            val status = connection.responseCode
+            val stream = if (status in 200..299) {
+                connection.inputStream
+            } else {
+                connection.errorStream
+            }
+            val responseBody = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            val response = if (responseBody.isBlank()) JSONObject() else JSONObject(responseBody)
+            if (status !in 200..299) {
+                throw IOException(response.optString("error", "Request failed with HTTP $status."))
+            }
+            return response
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private companion object {
+        const val DEFAULT_API_BASE_URL = "https://fonlock.ispflow.co.ke"
+        val ALLOWED_API_HOSTS =
+            setOf("fonlock.ispflow.co.ke", "fonlock.vercel.app")
     }
 }

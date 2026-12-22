@@ -3,7 +3,16 @@ import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { getTenantActor } from "@/lib/tenant-api";
 import { hasTrustedOrigin } from "@/lib/auth";
-import { parseKesAmount, formatKesCents } from "@/lib/finance";
+import {
+  hashAgreementInvitationToken,
+  isAgreementInvitationToken,
+} from "@/lib/agreement-invitation";
+import { authenticateDeviceRequest } from "@/lib/device-api";
+import {
+  formatKesCents,
+  parseKesAmount,
+  summarizeRepaymentSchedule,
+} from "@/lib/finance";
 import {
   createCallbackToken,
   createPaymentCallbackUrl,
@@ -46,20 +55,82 @@ export async function POST(
   request: NextRequest,
   routeContext: RouteContext,
 ): Promise<NextResponse> {
-  const access = await getTenantActor(request);
-  if (!access.ok) {
-    return errorResponse(
-      access.status === 401 ? "Authentication required." : "Forbidden.",
-      access.status,
-    );
-  }
-  if (!hasTrustedOrigin(request)) {
-    return errorResponse("Request origin is not allowed.", 403);
-  }
-
   const { agreementId } = await routeContext.params;
   if (!UUID_PATTERN.test(agreementId)) {
     return errorResponse("Agreement ID is invalid.", 400);
+  }
+
+  const access = await getTenantActor(request);
+  let businessId: string;
+  let actorId: string | null;
+  let deviceCredentialId: string | null = null;
+  let deviceId: string | null = null;
+  if (access.ok) {
+    businessId = access.actor.businessId;
+    actorId = access.actor.userId;
+  } else if (access.status === 403) {
+    return errorResponse("Forbidden.", 403);
+  } else {
+    const bearerToken = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(
+      request.headers.get("authorization") ?? "",
+    )?.[1];
+    if (!bearerToken || !isAgreementInvitationToken(bearerToken)) {
+      return errorResponse("Authentication required.", 401);
+    }
+
+    const invitation = await prisma.agreementInvitation.findUnique({
+      where: { tokenHash: hashAgreementInvitationToken(bearerToken) },
+      select: {
+        businessId: true,
+        agreementId: true,
+        expiresAt: true,
+        revokedAt: true,
+        agreement: {
+          select: { status: true, customerAcceptedAt: true },
+        },
+      },
+    });
+    if (invitation) {
+      if (
+        invitation.agreementId !== agreementId ||
+        invitation.revokedAt !== null ||
+        invitation.expiresAt <= new Date() ||
+        invitation.agreement.status !== "ACTIVE" ||
+        invitation.agreement.customerAcceptedAt === null
+      ) {
+        return errorResponse("A valid customer portal link is required.", 401);
+      }
+      businessId = invitation.businessId;
+      actorId = null;
+    } else {
+      const deviceAuthentication = await authenticateDeviceRequest(request);
+      if (!deviceAuthentication.ok) {
+        return errorResponse(
+          deviceAuthentication.error,
+          deviceAuthentication.status,
+        );
+      }
+      const deviceAgreement = await prisma.financingAgreement.findFirst({
+        where: {
+          id: agreementId,
+          businessId: deviceAuthentication.businessId,
+          deviceId: deviceAuthentication.deviceId,
+          status: "ACTIVE",
+          customerAcceptedAt: { not: null },
+        },
+        select: { id: true },
+      });
+      if (!deviceAgreement) {
+        return errorResponse("The agreement is not available for this device.", 401);
+      }
+      businessId = deviceAuthentication.businessId;
+      actorId = null;
+      deviceCredentialId = deviceAuthentication.credentialId;
+      deviceId = deviceAuthentication.deviceId;
+    }
+  }
+  if (deviceCredentialId === null && !hasTrustedOrigin(request)) {
+    return errorResponse("Request origin is not allowed.", 403);
   }
 
   const idempotencyKey = request.headers.get("idempotency-key")?.trim() ?? "";
@@ -114,7 +185,7 @@ export async function POST(
   const existingPayment = await prisma.payment.findUnique({
     where: {
       businessId_idempotencyKey: {
-        businessId: access.actor.businessId,
+        businessId,
         idempotencyKey,
       },
     },
@@ -146,19 +217,20 @@ export async function POST(
   const agreement = await prisma.financingAgreement.findFirst({
     where: {
       id: agreementId,
-      businessId: access.actor.businessId,
+      businessId,
     },
     select: {
       id: true,
       agreementNumber: true,
       financedAmount: true,
       status: true,
+      customerAcceptedAt: true,
     },
   });
   if (!agreement) {
     return errorResponse("Agreement not found.", 404);
   }
-  if (agreement.status !== "ACTIVE") {
+  if (agreement.status !== "ACTIVE" || agreement.customerAcceptedAt === null) {
     return errorResponse(
       "The agreement must be active and accepted before payment.",
       409,
@@ -193,14 +265,30 @@ export async function POST(
         SELECT "id"
         FROM "FinancingAgreement"
         WHERE "id" = ${agreementId}::uuid
-          AND "businessId" = ${access.actor.businessId}::uuid
+          AND "businessId" = ${businessId}::uuid
         FOR UPDATE
       `);
+      if (deviceCredentialId !== null && deviceId !== null) {
+        const credentialUpdate =
+          await transaction.deviceCredential.updateMany({
+            where: {
+              id: deviceCredentialId,
+              businessId,
+              deviceId,
+              revokedAt: null,
+            },
+            data: { lastUsedAt: new Date() },
+          });
+        if (credentialUpdate.count !== 1) {
+          return { kind: "credential-revoked" as const };
+        }
+      }
       const lockedAgreement = await transaction.financingAgreement.findFirst({
         where: {
           id: agreementId,
-          businessId: access.actor.businessId,
+          businessId,
           status: "ACTIVE",
+          customerAcceptedAt: { not: null },
         },
         select: { financedAmount: true },
       });
@@ -208,9 +296,21 @@ export async function POST(
         return { kind: "agreement-inactive" as const };
       }
 
+      const pendingPayment = await transaction.payment.findFirst({
+        where: {
+          businessId,
+          agreementId,
+          status: "PENDING",
+        },
+        select: { id: true },
+      });
+      if (pendingPayment) {
+        return { kind: "payment-pending" as const };
+      }
+
       const reserved = await transaction.payment.aggregate({
         where: {
-          businessId: access.actor.businessId,
+          businessId,
           agreementId,
           status: { in: ["PENDING", "CONFIRMED"] },
         },
@@ -225,9 +325,60 @@ export async function POST(
       if (financedCents === null || reservedCents === null) {
         throw new Error("Stored financing amounts are invalid.");
       }
+      const instalments = await transaction.instalment.findMany({
+        where: {
+          businessId,
+          agreementId,
+        },
+        orderBy: { sequence: "asc" },
+        select: {
+          sequence: true,
+          amount: true,
+          dueAt: true,
+          status: true,
+          allocations: {
+            where: { payment: { status: "CONFIRMED" } },
+            select: { amount: true },
+          },
+        },
+      });
+      const repayment = summarizeRepaymentSchedule(
+        financedCents,
+        instalments.map((instalment) => {
+          const amount = parseKesAmount(instalment.amount.toFixed(2));
+          const paid = instalment.allocations.reduce(
+            (allocated, allocation) => {
+              const allocationCents = parseKesAmount(
+                allocation.amount.toFixed(2),
+              );
+              if (allocationCents === null) {
+                throw new Error("Stored instalment allocation is invalid.");
+              }
+              return allocated + allocationCents;
+            },
+            0n,
+          );
+          if (amount === null || paid > amount) {
+            throw new Error("Stored instalment balance is invalid.");
+          }
+          return {
+            sequence: instalment.sequence,
+            amountCents: amount,
+            paidCents: paid,
+            dueAt: instalment.dueAt,
+            waived: instalment.status === "WAIVED",
+          };
+        }),
+      );
+      const unreservedCents =
+        financedCents > reservedCents ? financedCents - reservedCents : 0n;
+      const collectibleCents =
+        repayment.outstandingCents < unreservedCents
+          ? repayment.outstandingCents
+          : unreservedCents;
       if (
-        financedCents <= reservedCents ||
-        amountCents > financedCents - reservedCents
+        collectibleCents === 0n ||
+        amountCents > collectibleCents
       ) {
         return { kind: "balance-exceeded" as const };
       }
@@ -235,7 +386,7 @@ export async function POST(
       const created = await transaction.payment.create({
         data: {
           id: paymentId,
-          businessId: access.actor.businessId,
+          businessId,
           agreementId,
           amount: new Prisma.Decimal(formatKesCents(amountCents)),
           currency: "KES",
@@ -248,8 +399,8 @@ export async function POST(
       });
       await transaction.auditLog.create({
         data: {
-          businessId: access.actor.businessId,
-          actorId: access.actor.userId,
+          businessId,
+          actorId,
           action: "MPESA_STK_REQUESTED",
           targetType: "PAYMENT",
           targetId: created.id,
@@ -265,7 +416,7 @@ export async function POST(
       const racedPayment = await prisma.payment.findUnique({
         where: {
           businessId_idempotencyKey: {
-            businessId: access.actor.businessId,
+            businessId,
             idempotencyKey,
           },
         },
@@ -303,8 +454,17 @@ export async function POST(
       409,
     );
   }
+  if (payment.kind === "credential-revoked") {
+    return errorResponse("Device credential is invalid or revoked.", 401);
+  }
   if (payment.kind === "balance-exceeded") {
     return errorResponse("Payment amount exceeds the outstanding balance.", 422);
+  }
+  if (payment.kind === "payment-pending") {
+    return errorResponse(
+      "A payment request is already pending for this agreement.",
+      409,
+    );
   }
 
   let stkResult;
@@ -338,8 +498,8 @@ export async function POST(
       });
       await transaction.auditLog.create({
         data: {
-          businessId: access.actor.businessId,
-          actorId: access.actor.userId,
+          businessId,
+          actorId,
           action: "MPESA_STK_REJECTED",
           targetType: "PAYMENT",
           targetId: payment.payment.id,
@@ -359,8 +519,8 @@ export async function POST(
     });
     await transaction.auditLog.create({
       data: {
-        businessId: access.actor.businessId,
-        actorId: access.actor.userId,
+        businessId,
+        actorId,
         action: "MPESA_STK_ACCEPTED",
         targetType: "PAYMENT",
         targetId: payment.payment.id,

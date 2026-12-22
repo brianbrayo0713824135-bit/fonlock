@@ -198,10 +198,8 @@ export default async function DashboardPage() {
     deviceGroups,
     agreementGroups,
     paymentGroups,
-    activeFinanced,
-    activePayments,
+    repaymentBalances,
     todayCollections,
-    overdueInstallments,
     upcomingInstallments,
     recentPayments,
   ] =
@@ -227,18 +225,50 @@ export default async function DashboardPage() {
         _count: { _all: true },
         _sum: { amount: true },
       }),
-      prisma.financingAgreement.aggregate({
-        where: { businessId, status: "ACTIVE" },
-        _sum: { financedAmount: true },
-      }),
-      prisma.payment.aggregate({
-        where: {
-          businessId,
-          status: "CONFIRMED",
-          agreement: { status: "ACTIVE" },
-        },
-        _sum: { amount: true },
-      }),
+      prisma.$queryRaw<
+        Array<{ outstanding: Prisma.Decimal; overdue: number }>
+      >(Prisma.sql`
+        WITH installment_balances AS (
+          SELECT
+            i."id",
+            i."amount",
+            i."dueAt",
+            a."gracePeriodDays",
+            GREATEST(
+              i."amount" - COALESCE(
+                SUM(pa."amount") FILTER (
+                  WHERE p."status" = 'CONFIRMED'::"PaymentStatus"
+                ),
+                0
+              ),
+              0
+            ) AS "remaining"
+          FROM "Instalment" i
+          JOIN "FinancingAgreement" a
+            ON a."businessId" = i."businessId"
+            AND a."id" = i."agreementId"
+          LEFT JOIN "PaymentAllocation" pa
+            ON pa."businessId" = i."businessId"
+            AND pa."instalmentId" = i."id"
+          LEFT JOIN "Payment" p
+            ON p."businessId" = pa."businessId"
+            AND p."id" = pa."paymentId"
+          WHERE i."businessId" = ${businessId}::uuid
+            AND a."status" = 'ACTIVE'::"AgreementStatus"
+            AND i."status" NOT IN (
+              'PAID'::"InstalmentStatus",
+              'WAIVED'::"InstalmentStatus"
+            )
+          GROUP BY i."id", a."gracePeriodDays"
+        )
+        SELECT
+          COALESCE(SUM("remaining"), 0) AS "outstanding",
+          COUNT(*) FILTER (
+            WHERE "remaining" > 0
+              AND "dueAt" + "gracePeriodDays" * INTERVAL '1 day' < ${now}
+          )::int AS "overdue"
+        FROM installment_balances
+      `),
       prisma.payment.aggregate({
         where: {
           businessId,
@@ -246,14 +276,6 @@ export default async function DashboardPage() {
           confirmedAt: { gte: todayStart, lt: tomorrowStart },
         },
         _sum: { amount: true },
-      }),
-      prisma.instalment.count({
-        where: {
-          businessId,
-          status: { in: ["SCHEDULED", "PARTIALLY_PAID", "OVERDUE"] },
-          dueAt: { lt: now },
-          agreement: { status: "ACTIVE" },
-        },
       }),
       prisma.instalment.findMany({
         where: {
@@ -268,7 +290,10 @@ export default async function DashboardPage() {
           id: true,
           amount: true,
           dueAt: true,
-          allocations: { select: { amount: true } },
+          allocations: {
+            where: { payment: { status: "CONFIRMED" } },
+            select: { amount: true },
+          },
           agreement: {
             select: {
               agreementNumber: true,
@@ -309,12 +334,12 @@ export default async function DashboardPage() {
       { count: group._count._all, amount: group._sum.amount },
     ]),
   );
-  const outstandingCents =
-    amountCents(activeFinanced._sum.financedAmount) -
-    amountCents(activePayments._sum.amount);
-  if (outstandingCents < 0n) {
-    throw new Error("Confirmed payments exceed active agreement balances.");
+  const repaymentBalance = repaymentBalances[0];
+  if (!repaymentBalance) {
+    throw new Error("Dashboard repayment balances could not be calculated.");
   }
+  const outstandingCents = amountCents(repaymentBalance.outstanding);
+  const overdueInstallments = repaymentBalance.overdue;
   const totalDevices = [...deviceCounts.values()].reduce(
     (total, count) => total + count,
     0,

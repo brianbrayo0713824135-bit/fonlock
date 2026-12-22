@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   allocatePaymentAcrossInstalments,
+  getInstalmentDisplayStatus,
   MAX_SCHEDULED_INSTALMENTS,
   parseKesAmount,
   planInstalments,
+  summarizeRepaymentSchedule,
 } from "../lib/finance";
 
 test("amount parsing keeps decimal values exact", () => {
@@ -90,5 +92,74 @@ test("partial payments allocate exactly across the oldest instalments first", ()
         { id: "last", amountCents: 1000n, allocatedCents: 500n },
       ]),
     RangeError,
+  );
+});
+
+test("repayment summary separates paid, waived, and outstanding amounts", () => {
+  const summary = summarizeRepaymentSchedule(10_000n, [
+    {
+      sequence: 1,
+      amountCents: 2_000n,
+      paidCents: 2_000n,
+      dueAt: new Date("2026-01-01T00:00:00.000Z"),
+      waived: false,
+    },
+    {
+      sequence: 2,
+      amountCents: 3_000n,
+      paidCents: 0n,
+      dueAt: new Date("2026-01-08T00:00:00.000Z"),
+      waived: true,
+    },
+    {
+      sequence: 3,
+      amountCents: 5_000n,
+      paidCents: 0n,
+      dueAt: new Date("2026-01-15T00:00:00.000Z"),
+      waived: false,
+    },
+  ]);
+
+  assert.equal(summary.paidCents, 2_000n);
+  assert.equal(summary.waivedCents, 3_000n);
+  assert.equal(summary.outstandingCents, 5_000n);
+  assert.equal(summary.progressPercent, 50);
+  assert.equal(summary.nextInstalment?.sequence, 3);
+});
+
+test("overdue display respects the agreement grace period", () => {
+  const dueAt = new Date("2026-01-01T00:00:00.000Z");
+  assert.equal(
+    getInstalmentDisplayStatus(
+      1_000n,
+      0n,
+      dueAt,
+      3,
+      false,
+      new Date("2026-01-04T00:00:00.000Z"),
+    ),
+    "SCHEDULED",
+  );
+  assert.equal(
+    getInstalmentDisplayStatus(
+      1_000n,
+      200n,
+      dueAt,
+      3,
+      false,
+      new Date("2026-01-05T00:00:00.000Z"),
+    ),
+    "OVERDUE",
+  );
+  assert.equal(
+    getInstalmentDisplayStatus(
+      1_000n,
+      1_000n,
+      dueAt,
+      0,
+      false,
+      new Date("2026-01-05T00:00:00.000Z"),
+    ),
+    "PAID",
   );
 });
