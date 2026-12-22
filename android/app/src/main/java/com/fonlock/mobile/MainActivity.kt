@@ -96,7 +96,26 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    if (hasDeviceCredential) {
+                    if (hasDeviceCredential && managementRestricted && isDeviceOwner) {
+                        RestrictionScreen(
+                            accountData = accountData,
+                            isWorking = isWorking,
+                            paymentPhone = paymentPhone,
+                            onPaymentPhoneChange = { paymentPhone = it },
+                            paymentAmount = paymentAmount,
+                            onPaymentAmountChange = { paymentAmount = it },
+                            paymentMessage = paymentMessage,
+                            statusMessage = statusMessage,
+                            onRequestPayment = { requestPayment() },
+                            onCheckRelease = {
+                                loadAccount()
+                                sendCheckIn()
+                            },
+                            onEmergencyCall = {
+                                startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")))
+                            },
+                        )
+                    } else if (hasDeviceCredential) {
                         CustomerDashboardScreen(
                             accountData = accountData,
                             isWorking = isWorking,
