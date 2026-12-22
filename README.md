@@ -41,7 +41,9 @@ To provision the first super administrator, set `BOOTSTRAP_SUPER_ADMIN_EMAIL` an
 
 ## Deployment
 
-This starter has not been deployed. For Daraja sandbox testing, set `MPESA_ENV=sandbox`, use sandbox-issued `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, and `MPESA_PASSKEY`, set `MPESA_TRANSACTION_TYPE` to the transaction type issued for the shortcode, and set `MPESA_CALLBACK_URL` to the public HTTPS base URL ending in `/api/payments/mpesa/callback` (without a query string).
+The public web app is deployed on Vercel and backed by Neon PostgreSQL. Its migrations and initial super administrator are provisioned. Configure the custom domain's DNS at its provider before using that hostname. This remains a platform foundation, not a production-ready financing, payment, or device-management system; do not use it with real customer data or devices.
+
+For Daraja sandbox testing, set `MPESA_ENV=sandbox`, use sandbox-issued `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, and `MPESA_PASSKEY`, set `MPESA_TRANSACTION_TYPE` to the transaction type issued for the shortcode, and set `MPESA_CALLBACK_URL` to the public HTTPS base URL ending in `/api/payments/mpesa/callback` (without a query string).
 
 An authenticated business user can request an STK push with `POST /api/business/agreements/{agreementId}/payments/mpesa`, a unique `Idempotency-Key` header, and JSON `{ "phone": "+2547XXXXXXXX", "amount": "100.00" }`. A `202` response means the request is pending, not proof of payment. Reuse the same idempotency key to safely retry an identical request. Do not mark an agreement paid or apply a device restriction from that response alone.
 
