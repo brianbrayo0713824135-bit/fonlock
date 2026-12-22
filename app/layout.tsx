@@ -2,9 +2,13 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "FonLock | Smart Device Management",
+  metadataBase: new URL("https://fonlock.ispflow.co.ke"),
+  title: {
+    default: "FonLock | Responsible device-financing management",
+    template: "%s | FonLock",
+  },
   description:
-    "A responsible device-financing management platform for businesses and their customers.",
+    "Manage transparent device-financing agreements, verified payments and consent-led device enrolment for your business.",
 };
 
 export default function RootLayout({

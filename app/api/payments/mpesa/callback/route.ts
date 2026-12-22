@@ -10,6 +10,11 @@ import {
   queryStkStatus,
   verifyCallbackToken,
 } from "@/lib/mpesa";
+import {
+  allocatePaymentAcrossInstalments,
+  formatKesCents,
+  parseKesAmount,
+} from "@/lib/finance";
 import { prisma } from "@/lib/prisma";
 import { readBoundedJson } from "@/lib/request-body";
 
@@ -54,6 +59,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     select: {
       id: true,
       businessId: true,
+      agreementId: true,
       amount: true,
       currency: true,
       payerPhone: true,
@@ -193,6 +199,94 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       });
 
       if (update.count === 1) {
+        if (isSuccessful) {
+          const paymentCents = parseKesAmount(payment.amount.toFixed(2));
+          if (paymentCents === null) {
+            throw new Error("Stored payment amount is invalid.");
+          }
+          await transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+            SELECT "id"
+            FROM "Instalment"
+            WHERE "businessId" = ${payment.businessId}::uuid
+              AND "agreementId" = ${payment.agreementId}::uuid
+              AND "status" IN (
+                'SCHEDULED'::"InstalmentStatus",
+                'PARTIALLY_PAID'::"InstalmentStatus",
+                'OVERDUE'::"InstalmentStatus"
+              )
+            ORDER BY "sequence" ASC, "id" ASC
+            FOR UPDATE
+          `);
+          const instalments = await transaction.instalment.findMany({
+            where: {
+              businessId: payment.businessId,
+              agreementId: payment.agreementId,
+              status: { in: ["SCHEDULED", "PARTIALLY_PAID", "OVERDUE"] },
+            },
+            orderBy: [{ sequence: "asc" }, { id: "asc" }],
+            select: {
+              id: true,
+              amount: true,
+              allocations: { select: { amount: true } },
+            },
+          });
+          const targets = instalments.map((instalment) => {
+            const amountCents = parseKesAmount(instalment.amount.toFixed(2));
+            const allocatedCents = instalment.allocations.reduce(
+              (total, allocation) => {
+                const cents = parseKesAmount(allocation.amount.toFixed(2));
+                if (cents === null) {
+                  throw new Error("Stored instalment allocation is invalid.");
+                }
+                return total + cents;
+              },
+              0n,
+            );
+            if (amountCents === null) {
+              throw new Error("Stored instalment amount is invalid.");
+            }
+            return { id: instalment.id, amountCents, allocatedCents };
+          });
+          const allocations = allocatePaymentAcrossInstalments(
+            paymentCents,
+            targets,
+          );
+          const targetById = new Map(
+            targets.map((target) => [target.id, target]),
+          );
+          for (const allocation of allocations) {
+            const target = targetById.get(allocation.instalmentId);
+            if (!target) {
+              throw new Error("Payment allocation target was not found.");
+            }
+            const paidCents = target.allocatedCents + allocation.amountCents;
+            const isFullyPaid = paidCents === target.amountCents;
+            await transaction.paymentAllocation.create({
+              data: {
+                businessId: payment.businessId,
+                paymentId: payment.id,
+                instalmentId: target.id,
+                amount: new Prisma.Decimal(
+                  formatKesCents(allocation.amountCents),
+                ),
+              },
+            });
+            const updatedInstalment = await transaction.instalment.updateMany({
+              where: {
+                id: target.id,
+                businessId: payment.businessId,
+                status: { in: ["SCHEDULED", "PARTIALLY_PAID", "OVERDUE"] },
+              },
+              data: {
+                status: isFullyPaid ? "PAID" : "PARTIALLY_PAID",
+                paidAt: isFullyPaid ? new Date() : null,
+              },
+            });
+            if (updatedInstalment.count !== 1) {
+              throw new Error("Instalment changed during payment allocation.");
+            }
+          }
+        }
         await transaction.auditLog.create({
           data: {
             businessId: payment.businessId,

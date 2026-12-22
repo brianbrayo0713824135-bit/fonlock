@@ -1,0 +1,1 @@
+ALTER TYPE "InstalmentStatus" ADD VALUE 'PARTIALLY_PAID';

@@ -1,10 +1,12 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { Prisma } from "@prisma/client";
 import LogoutButton from "@/components/LogoutButton";
 import {
   accessCookieName,
   getAuthContextFromAccessToken,
 } from "@/lib/auth";
+import { formatKesCents, parseKesAmount } from "@/lib/finance";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
@@ -15,16 +17,41 @@ function MetricCard({
   detail,
 }: {
   label: string;
-  value: number;
+  value: number | string;
   detail: string;
 }) {
   return (
     <article className="metric-card">
       <p>{label}</p>
-      <strong>{value.toLocaleString("en-KE")}</strong>
+      <strong>
+        {typeof value === "number" ? value.toLocaleString("en-KE") : value}
+      </strong>
       <span>{detail}</span>
     </article>
   );
+}
+
+function amountCents(value: Prisma.Decimal | null): bigint {
+  const cents = parseKesAmount(value?.toFixed(2) ?? "0.00");
+  if (cents === null) {
+    throw new Error("Stored dashboard payment amount is invalid.");
+  }
+  return cents;
+}
+
+function nairobiDayBounds(now: Date): { start: Date; end: Date } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Nairobi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((item) => item.type === type)?.value ?? "";
+  const start = new Date(
+    `${part("year")}-${part("month")}-${part("day")}T00:00:00+03:00`,
+  );
+  return { start, end: new Date(start.getTime() + 24 * 60 * 60 * 1000) };
 }
 
 export default async function DashboardPage() {
@@ -37,11 +64,64 @@ export default async function DashboardPage() {
   }
 
   if (context.role === "SUPER_ADMIN") {
-    const [total, pending, active] = await Promise.all([
-      prisma.business.count(),
-      prisma.business.count({ where: { status: "PENDING" } }),
-      prisma.business.count({ where: { status: "ACTIVE" } }),
+    const [
+      businessGroups,
+      customers,
+      deviceGroups,
+      agreementGroups,
+      paymentGroups,
+      recentAudit,
+    ] = await Promise.all([
+      prisma.business.groupBy({
+        by: ["status"],
+        _count: { _all: true },
+      }),
+      prisma.customer.count(),
+      prisma.device.groupBy({
+        by: ["status"],
+        _count: { _all: true },
+      }),
+      prisma.financingAgreement.groupBy({
+        by: ["status"],
+        _count: { _all: true },
+      }),
+      prisma.payment.groupBy({
+        by: ["status"],
+        _count: { _all: true },
+        _sum: { amount: true },
+      }),
+      prisma.auditLog.findMany({
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 10,
+        select: {
+          id: true,
+          action: true,
+          targetType: true,
+          targetId: true,
+          createdAt: true,
+        },
+      }),
     ]);
+    const businesses = new Map(
+      businessGroups.map((group) => [group.status, group._count._all]),
+    );
+    const devicesByStatus = new Map(
+      deviceGroups.map((group) => [group.status, group._count._all]),
+    );
+    const agreementsByStatus = new Map(
+      agreementGroups.map((group) => [group.status, group._count._all]),
+    );
+    const paymentsByStatus = new Map(
+      paymentGroups.map((group) => [
+        group.status,
+        { count: group._count._all, amount: group._sum.amount },
+      ]),
+    );
+    const totalBusinesses = [...businesses.values()].reduce(
+      (total, count) => total + count,
+      0,
+    );
+    const confirmedPayments = paymentsByStatus.get("CONFIRMED");
 
     return (
       <main className="dashboard-shell">
@@ -59,17 +139,46 @@ export default async function DashboardPage() {
           <p className="eyebrow">PLATFORM</p>
           <h1 className="dashboard-title">Super administrator</h1>
           <p className="dashboard-subtitle">
-            Platform counts are read from the database; no sample records are shown.
+            Platform statistics and recent audit events are read from the database.
           </p>
           <div className="metric-grid">
-            <MetricCard label="Businesses" value={total} detail="Registered" />
-            <MetricCard label="Awaiting review" value={pending} detail="Pending approval" />
-            <MetricCard label="Active" value={active} detail="Approved businesses" />
+            <MetricCard label="Businesses" value={totalBusinesses} detail="Registered" />
+            <MetricCard label="Awaiting review" value={businesses.get("PENDING") ?? 0} detail="Pending approval" />
+            <MetricCard label="Active businesses" value={businesses.get("ACTIVE") ?? 0} detail="Approved" />
+            <MetricCard label="Suspended" value={businesses.get("SUSPENDED") ?? 0} detail="Business accounts" />
+            <MetricCard label="Customers" value={customers} detail="Across all businesses" />
+            <MetricCard label="Devices" value={[...devicesByStatus.values()].reduce((total, count) => total + count, 0)} detail="Registered" />
+            <MetricCard label="Active agreements" value={agreementsByStatus.get("ACTIVE") ?? 0} detail="Financing" />
+            <MetricCard label="Payments received" value={`KES ${formatKesCents(amountCents(confirmedPayments?.amount ?? null))}`} detail={`${confirmedPayments?.count ?? 0} confirmed transactions`} />
+            <MetricCard label="Failed payments" value={paymentsByStatus.get("FAILED")?.count ?? 0} detail="Require review" />
           </div>
           <a className="dashboard-link-card" href="/dashboard/businesses">
             <span><strong>Manage businesses</strong><small>Review, suspend, or reactivate business accounts</small></span>
             <span aria-hidden="true">→</span>
           </a>
+          <section className="records-panel" aria-labelledby="audit-events-title">
+            <h2 id="audit-events-title">Recent platform activity</h2>
+            {recentAudit.length === 0 ? (
+              <p className="empty-state">No audit events have been recorded.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Time</th><th>Action</th><th>Target</th></tr>
+                  </thead>
+                  <tbody>
+                    {recentAudit.map((event) => (
+                      <tr key={event.id}>
+                        <td>{event.createdAt.toLocaleString("en-KE", { timeZone: "Africa/Nairobi" })}</td>
+                        <td>{event.action}</td>
+                        <td>{event.targetType}{event.targetId ? <small>{event.targetId}</small> : null}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </section>
       </main>
     );
@@ -80,17 +189,146 @@ export default async function DashboardPage() {
   }
 
   const businessId = context.businessId;
-  const [business, customers, devices, agreements, pendingPayments] =
+  const now = new Date();
+  const { start: todayStart, end: tomorrowStart } = nairobiDayBounds(now);
+  const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+  const [
+    business,
+    customers,
+    deviceGroups,
+    agreementGroups,
+    paymentGroups,
+    activeFinanced,
+    activePayments,
+    todayCollections,
+    overdueInstallments,
+    upcomingInstallments,
+    recentPayments,
+  ] =
     await Promise.all([
       prisma.business.findUnique({
         where: { id: businessId },
         select: { name: true },
       }),
       prisma.customer.count({ where: { businessId } }),
-      prisma.device.count({ where: { businessId } }),
-      prisma.financingAgreement.count({ where: { businessId } }),
-      prisma.payment.count({ where: { businessId, status: "PENDING" } }),
+      prisma.device.groupBy({
+        by: ["status"],
+        where: { businessId },
+        _count: { _all: true },
+      }),
+      prisma.financingAgreement.groupBy({
+        by: ["status"],
+        where: { businessId },
+        _count: { _all: true },
+      }),
+      prisma.payment.groupBy({
+        by: ["status"],
+        where: { businessId },
+        _count: { _all: true },
+        _sum: { amount: true },
+      }),
+      prisma.financingAgreement.aggregate({
+        where: { businessId, status: "ACTIVE" },
+        _sum: { financedAmount: true },
+      }),
+      prisma.payment.aggregate({
+        where: {
+          businessId,
+          status: "CONFIRMED",
+          agreement: { status: "ACTIVE" },
+        },
+        _sum: { amount: true },
+      }),
+      prisma.payment.aggregate({
+        where: {
+          businessId,
+          status: "CONFIRMED",
+          confirmedAt: { gte: todayStart, lt: tomorrowStart },
+        },
+        _sum: { amount: true },
+      }),
+      prisma.instalment.count({
+        where: {
+          businessId,
+          status: { in: ["SCHEDULED", "PARTIALLY_PAID", "OVERDUE"] },
+          dueAt: { lt: now },
+          agreement: { status: "ACTIVE" },
+        },
+      }),
+      prisma.instalment.findMany({
+        where: {
+          businessId,
+          status: { in: ["SCHEDULED", "PARTIALLY_PAID"] },
+          dueAt: { gte: now, lt: nextWeek },
+          agreement: { status: "ACTIVE" },
+        },
+        orderBy: [{ dueAt: "asc" }, { id: "asc" }],
+        take: 10,
+        select: {
+          id: true,
+          amount: true,
+          dueAt: true,
+          allocations: { select: { amount: true } },
+          agreement: {
+            select: {
+              agreementNumber: true,
+              customer: { select: { fullName: true } },
+            },
+          },
+        },
+      }),
+      prisma.payment.findMany({
+        where: { businessId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 10,
+        select: {
+          id: true,
+          amount: true,
+          currency: true,
+          status: true,
+          providerReference: true,
+          createdAt: true,
+          agreement: {
+            select: {
+              agreementNumber: true,
+              customer: { select: { fullName: true } },
+            },
+          },
+        },
+      }),
     ]);
+  const deviceCounts = new Map(
+    deviceGroups.map((group) => [group.status, group._count._all]),
+  );
+  const agreementCounts = new Map(
+    agreementGroups.map((group) => [group.status, group._count._all]),
+  );
+  const paymentCounts = new Map(
+    paymentGroups.map((group) => [
+      group.status,
+      { count: group._count._all, amount: group._sum.amount },
+    ]),
+  );
+  const outstandingCents =
+    amountCents(activeFinanced._sum.financedAmount) -
+    amountCents(activePayments._sum.amount);
+  if (outstandingCents < 0n) {
+    throw new Error("Confirmed payments exceed active agreement balances.");
+  }
+  const totalDevices = [...deviceCounts.values()].reduce(
+    (total, count) => total + count,
+    0,
+  );
+  const confirmedPayments = paymentCounts.get("CONFIRMED");
+  const upcoming = upcomingInstallments.map((instalment) => ({
+    ...instalment,
+    outstandingCents:
+      amountCents(instalment.amount) -
+      instalment.allocations.reduce(
+        (total, allocation) => total + amountCents(allocation.amount),
+        0n,
+      ),
+  }));
 
   return (
     <main className="dashboard-shell">
@@ -112,9 +350,15 @@ export default async function DashboardPage() {
         </p>
         <div className="metric-grid">
           <MetricCard label="Customers" value={customers} detail="Registered" />
-          <MetricCard label="Devices" value={devices} detail="Registered" />
-          <MetricCard label="Agreements" value={agreements} detail="All statuses" />
-          <MetricCard label="Payments" value={pendingPayments} detail="Awaiting confirmation" />
+          <MetricCard label="Devices" value={totalDevices} detail="Registered" />
+          <MetricCard label="Awaiting activation" value={deviceCounts.get("REGISTERED") ?? 0} detail="Registered, not enrolled" />
+          <MetricCard label="Restricted devices" value={deviceCounts.get("RESTRICTED") ?? 0} detail="Device status" />
+          <MetricCard label="Active agreements" value={agreementCounts.get("ACTIVE") ?? 0} detail="Financing" />
+          <MetricCard label="Outstanding balance" value={`KES ${formatKesCents(outstandingCents)}`} detail="Active agreements" />
+          <MetricCard label="Overdue instalments" value={overdueInstallments} detail="Past due, unpaid" />
+          <MetricCard label="Payments received" value={`KES ${formatKesCents(amountCents(confirmedPayments?.amount ?? null))}`} detail={`${confirmedPayments?.count ?? 0} confirmed transactions`} />
+          <MetricCard label="Today's collections" value={`KES ${formatKesCents(amountCents(todayCollections._sum.amount))}`} detail="Confirmed in Nairobi time" />
+          <MetricCard label="Payments pending" value={paymentCounts.get("PENDING")?.count ?? 0} detail="Not yet confirmed" />
         </div>
         <div className="dashboard-link-grid">
           <a className="dashboard-link-card" href="/dashboard/customers">
@@ -133,6 +377,51 @@ export default async function DashboardPage() {
             <span><strong>Payments</strong><small>Provider receipts and reconciliation status</small></span>
             <span aria-hidden="true">→</span>
           </a>
+        </div>
+        <div className="dashboard-link-grid">
+          <section className="records-panel">
+            <h2>Upcoming instalments</h2>
+            {upcoming.length === 0 ? (
+              <p className="empty-state">No scheduled instalments are due in the next seven days.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead><tr><th>Due</th><th>Customer / agreement</th><th>Amount</th></tr></thead>
+                  <tbody>
+                    {upcoming.map((instalment) => (
+                      <tr key={instalment.id}>
+                        <td>{instalment.dueAt.toLocaleDateString("en-KE", { timeZone: "Africa/Nairobi" })}</td>
+                        <td>{instalment.agreement.customer.fullName}<small>{instalment.agreement.agreementNumber}</small></td>
+                        <td>KES {formatKesCents(instalment.outstandingCents)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+          <section className="records-panel">
+            <h2>Recent payments</h2>
+            {recentPayments.length === 0 ? (
+              <p className="empty-state">No payments have been recorded.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead><tr><th>Time</th><th>Customer / agreement</th><th>Amount</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {recentPayments.map((payment) => (
+                      <tr key={payment.id}>
+                        <td>{payment.createdAt.toLocaleDateString("en-KE", { timeZone: "Africa/Nairobi" })}</td>
+                        <td>{payment.agreement.customer.fullName}<small>{payment.agreement.agreementNumber}</small></td>
+                        <td>{payment.currency} {payment.amount.toFixed(2)}</td>
+                        <td>{payment.status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </div>
       </section>
     </main>

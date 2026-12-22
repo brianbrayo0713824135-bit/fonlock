@@ -45,6 +45,7 @@ enum PaymentStatus {
 
 enum InstalmentStatus {
   SCHEDULED
+  PARTIALLY_PAID
   PAID
   OVERDUE
   WAIVED
@@ -98,6 +99,7 @@ model Business {
   agreements FinancingAgreement[]
   instalments Instalment[]
   payments   Payment[]
+  paymentAllocations PaymentAllocation[]
   callbacks  PaymentCallback[]
   enrolments DeviceEnrolment[]
   commands   DeviceCommand[]
@@ -237,6 +239,7 @@ model Payment {
   business   Business           @relation(fields: [businessId], references: [id], onDelete: Restrict)
   agreement  FinancingAgreement @relation(fields: [businessId, agreementId], references: [businessId, id], onDelete: Restrict)
   callbacks  PaymentCallback[]
+  allocations PaymentAllocation[]
 
   @@unique([businessId, id])
   @@unique([businessId, idempotencyKey])
@@ -272,9 +275,27 @@ model Instalment {
 
   business  Business           @relation(fields: [businessId], references: [id], onDelete: Restrict)
   agreement FinancingAgreement @relation(fields: [businessId, agreementId], references: [businessId, id], onDelete: Restrict)
+  allocations PaymentAllocation[]
 
+  @@unique([businessId, id])
   @@unique([businessId, agreementId, sequence])
   @@index([businessId, status, dueAt])
+}
+
+model PaymentAllocation {
+  id            String   @id @default(uuid()) @db.Uuid
+  businessId    String   @db.Uuid
+  paymentId     String   @db.Uuid
+  instalmentId  String   @db.Uuid
+  amount        Decimal  @db.Decimal(12, 2)
+  createdAt     DateTime @default(now())
+
+  business   Business   @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  payment    Payment    @relation(fields: [businessId, paymentId], references: [businessId, id], onDelete: Restrict)
+  instalment Instalment @relation(fields: [businessId, instalmentId], references: [businessId, id], onDelete: Restrict)
+
+  @@unique([businessId, paymentId, instalmentId])
+  @@index([businessId, instalmentId])
 }
 
 model DeviceEnrolment {

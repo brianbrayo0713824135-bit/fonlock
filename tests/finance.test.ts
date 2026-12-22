@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  allocatePaymentAcrossInstalments,
   MAX_SCHEDULED_INSTALMENTS,
   parseKesAmount,
   planInstalments,
@@ -68,6 +69,26 @@ test("schedule row count is capped", () => {
         "DAILY",
         new Date("2026-01-01T00:00:00.000Z"),
       ),
+    RangeError,
+  );
+});
+
+test("partial payments allocate exactly across the oldest instalments first", () => {
+  assert.deepEqual(
+    allocatePaymentAcrossInstalments(1500n, [
+      { id: "first", amountCents: 1000n, allocatedCents: 500n },
+      { id: "second", amountCents: 1000n, allocatedCents: 0n },
+    ]),
+    [
+      { instalmentId: "first", amountCents: 500n },
+      { instalmentId: "second", amountCents: 1000n },
+    ],
+  );
+  assert.throws(
+    () =>
+      allocatePaymentAcrossInstalments(501n, [
+        { id: "last", amountCents: 1000n, allocatedCents: 500n },
+      ]),
     RangeError,
   );
 });

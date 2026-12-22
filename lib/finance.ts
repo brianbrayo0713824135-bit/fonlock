@@ -6,6 +6,17 @@ export type PlannedInstalment = {
   dueAt: Date;
 };
 
+export type InstalmentBalance = {
+  id: string;
+  amountCents: bigint;
+  allocatedCents: bigint;
+};
+
+export type PlannedPaymentAllocation = {
+  instalmentId: string;
+  amountCents: bigint;
+};
+
 export const MAX_SCHEDULED_INSTALMENTS = 1200;
 
 export function parseKesAmount(value: unknown): bigint | null {
@@ -24,6 +35,43 @@ export function formatKesCents(cents: bigint): string {
   const whole = cents / 100n;
   const fraction = String(cents % 100n).padStart(2, "0");
   return `${whole}.${fraction}`;
+}
+
+export function allocatePaymentAcrossInstalments(
+  paymentCents: bigint,
+  instalments: InstalmentBalance[],
+): PlannedPaymentAllocation[] {
+  if (paymentCents <= 0n) {
+    throw new RangeError("Payment amount must be positive.");
+  }
+
+  let remaining = paymentCents;
+  const allocations: PlannedPaymentAllocation[] = [];
+  for (const instalment of instalments) {
+    if (
+      instalment.amountCents < 0n ||
+      instalment.allocatedCents < 0n ||
+      instalment.allocatedCents > instalment.amountCents
+    ) {
+      throw new RangeError("Instalment allocation data is invalid.");
+    }
+    if (remaining === 0n) {
+      break;
+    }
+
+    const outstanding = instalment.amountCents - instalment.allocatedCents;
+    if (outstanding === 0n) {
+      continue;
+    }
+    const allocation = remaining < outstanding ? remaining : outstanding;
+    allocations.push({ instalmentId: instalment.id, amountCents: allocation });
+    remaining -= allocation;
+  }
+
+  if (remaining > 0n) {
+    throw new RangeError("Payment exceeds the remaining instalment balance.");
+  }
+  return allocations;
 }
 
 function dueDate(

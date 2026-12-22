@@ -1,3 +1,27 @@
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
+  title: "Responsible device-financing management",
+  description:
+    "FonLock helps businesses manage device-financing agreements, verified payments and consent-led device enrolment.",
+  alternates: { canonical: "/" },
+  openGraph: {
+    type: "website",
+    url: "/",
+    siteName: "FonLock",
+    title: "FonLock | Responsible device-financing management",
+    description:
+      "Manage transparent device-financing agreements, verified payments and consent-led device enrolment.",
+    locale: "en_KE",
+  },
+  twitter: {
+    card: "summary",
+    title: "FonLock | Responsible device-financing management",
+    description:
+      "Manage transparent device-financing agreements and verified payments.",
+  },
+};
+
 const principles = [
   {
     number: "01",
