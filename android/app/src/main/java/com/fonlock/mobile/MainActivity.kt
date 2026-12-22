@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.content.ComponentName
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +42,7 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -113,8 +115,18 @@ class MainActivity : ComponentActivity() {
                                 style = MaterialTheme.typography.headlineMedium,
                             )
                             Text(
-                                "An authorised restriction is active. Use FonLock support and verified payment channels. Emergency calling remains available under Android.",
+                                "An authorised restriction is active. Complete a verified M-Pesa payment below to trigger automatic release. Emergency calling remains available.",
                             )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:112"))
+                                    startActivity(dialIntent)
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Emergency call")
+                            }
                             Spacer(modifier = Modifier.height(16.dp))
                         }
                         Text(
@@ -382,10 +394,16 @@ class MainActivity : ComponentActivity() {
                             }
                             Button(
                                 onClick = { logoutDevice() },
-                                enabled = !isWorking,
+                                enabled = !isWorking && !managementRestricted,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text("Log out and remove device access")
+                                Text(
+                                    if (managementRestricted) {
+                                        "Logout unavailable while restricted"
+                                    } else {
+                                        "Log out and remove device access"
+                                    },
+                                )
                             }
                         }
                         if (statusMessage.isNotBlank()) {
@@ -422,6 +440,14 @@ class MainActivity : ComponentActivity() {
             getPreferences(MODE_PRIVATE).edit()
                 .putBoolean("managementRestricted", false)
                 .apply()
+        } else if (owner && managementRestricted) {
+            val admin = ComponentName(this, FonLockAdminReceiver::class.java)
+            try {
+                policyManager.setLockTaskPackages(admin, arrayOf(packageName))
+                startLockTask()
+            } catch (_: Exception) {
+                // Keep app usable and avoid crashing if OS rejects lock task transition.
+            }
         }
     }
 
@@ -777,6 +803,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun logoutDevice() {
+        if (managementRestricted) {
+            statusMessage = "Device access cannot be removed while an authorised restriction is active."
+            return
+        }
         val baseUrl = validatedBaseUrl(apiBaseUrl)
         if (baseUrl == null) {
             statusMessage = "Use the FonLock production server URL."
@@ -818,6 +848,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun isCommandAlreadyHandled(commandId: String, nonce: String): Boolean {
+        val prefs = getPreferences(MODE_PRIVATE)
+        val seen = prefs.getStringSet("handledCommands", emptySet()).orEmpty()
+        return "$commandId:$nonce" in seen
+    }
+
+    private fun markCommandHandled(commandId: String, nonce: String) {
+        val prefs = getPreferences(MODE_PRIVATE)
+        val existing = prefs.getStringSet("handledCommands", emptySet()).orEmpty().toMutableList()
+        val entry = "$commandId:$nonce"
+        if (entry !in existing) {
+            existing.add(entry)
+            while (existing.size > 200) {
+                existing.removeAt(0)
+            }
+            prefs.edit().putStringSet("handledCommands", existing.toSet()).apply()
+        }
+    }
+
     private fun reconcileCommands(baseUrl: String, credential: String) {
         val response = getJson("$baseUrl/api/device/commands", credential)
         val commands = response.optJSONArray("commands") ?: JSONArray()
@@ -829,6 +878,28 @@ class MainActivity : ComponentActivity() {
             val agreementId = if (command.isNull("agreementId")) "" else command.optString("agreementId", "")
             val expiresAt = command.optString("expiresAt")
             val signature = command.optString("signature")
+            if (id.isBlank() || nonce.isBlank()) {
+                continue
+            }
+            if (isCommandAlreadyHandled(id, nonce)) {
+                continue
+            }
+            val isExpired = try {
+                !Instant.parse(expiresAt).isAfter(Instant.now())
+            } catch (_: Exception) {
+                true
+            }
+            if (isExpired) {
+                postJson(
+                    "$baseUrl/api/device/commands",
+                    JSONObject()
+                        .put("commandId", id)
+                        .put("outcome", "FAILED: command expired"),
+                    credential,
+                )
+                markCommandHandled(id, nonce)
+                continue
+            }
             val payload = listOf(id, type, nonce, agreementId, expiresAt).joinToString(".")
             val credentialHash = MessageDigest.getInstance("SHA-256")
                 .digest(credential.toByteArray(Charsets.UTF_8))
@@ -891,6 +962,9 @@ class MainActivity : ComponentActivity() {
                     uiError != null -> "FAILED: ${(uiError.message ?: uiError.javaClass.simpleName).take(160)}"
                     else -> "SUCCEEDED"
                 }
+            }
+            if (outcome == "SUCCEEDED") {
+                markCommandHandled(id, nonce)
             }
             postJson(
                 "$baseUrl/api/device/commands",

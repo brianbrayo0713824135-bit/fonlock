@@ -471,6 +471,12 @@ export default async function DashboardPage() {
               <span aria-hidden="true">→</span>
             </a>
           ) : null}
+          {hasBusinessPermission(context.role, context.permissions, "dashboard.view") ? (
+            <a className="dashboard-link-card" href="/dashboard/audit">
+              <span><strong>Audit logs</strong><small>Review staff, customer, device and payment actions</small></span>
+              <span aria-hidden="true">→</span>
+            </a>
+          ) : null}
         </div>
         <div className="dashboard-link-grid">
           {canReadAgreements ? <section className="records-panel">
