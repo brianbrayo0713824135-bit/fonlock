@@ -106,7 +106,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       data: {
         businessId: access.actor.businessId,
         ...customerInput,
-        passwordHash,
+        ...(passwordHash ? { passwordHash } : {}),
         reference,
       },
       select: {

@@ -117,9 +117,12 @@ export default function Home() {
           <p>Package <code>com.fonlock.mobile</code> • Version <strong>0.1.0 (1)</strong></p>
         </div>
         <div className="apk-status" role="status">
-          <strong>Production download not yet published</strong>
-          <p>A signed, verified customer release and stable release URL are required. Unsigned APK candidates are build-check artifacts and must not be distributed as customer releases.</p>
-          <a className="button-secondary" href="#release-requirements">View release requirements</a>
+          <strong>Latest signed Android release: 0.1.1 (2)</strong>
+          <p>Download the verified customer APK directly, or open the release page for checksum and installation instructions.</p>
+          <div className="apk-actions">
+            <a className="button-primary" href="https://github.com/brianbrayo0713824135-bit/fonlock/releases/latest/download/app-release.apk">Download APK</a>
+            <a className="button-secondary" href="https://github.com/brianbrayo0713824135-bit/fonlock/releases/tag/v0.1.1-fonlock-2">Release details</a>
+          </div>
         </div>
       </section>
 
