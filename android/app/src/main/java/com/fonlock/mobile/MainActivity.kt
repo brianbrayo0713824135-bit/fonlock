@@ -91,11 +91,35 @@ class MainActivity : ComponentActivity() {
             .getBoolean("managementRestricted", false)
 
         setContent {
-            MaterialTheme {
+            FonLockTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
+                    if (hasDeviceCredential) {
+                        CustomerDashboardScreen(
+                            accountData = accountData,
+                            isWorking = isWorking,
+                            managementRestricted = managementRestricted,
+                            isDeviceOwner = isDeviceOwner,
+                            statusMessage = statusMessage,
+                            paymentPhone = paymentPhone,
+                            onPaymentPhoneChange = { paymentPhone = it },
+                            paymentAmount = paymentAmount,
+                            onPaymentAmountChange = { paymentAmount = it },
+                            paymentMessage = paymentMessage,
+                            onRefresh = {
+                                loadAccount()
+                                sendCheckIn()
+                            },
+                            onRequestPayment = { requestPayment() },
+                            onDownloadAgreement = { downloadAgreement() },
+                            onEmergencyCall = {
+                                startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")))
+                            },
+                            onLogout = { logoutDevice() },
+                        )
+                    } else {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -418,6 +442,7 @@ class MainActivity : ComponentActivity() {
                             text = "Activation requires a code issued for a customer-accepted agreement. Ordinary APK installation does not grant Device Owner privileges. Emergency calling remains available under Android. FonLock does not collect location, contacts, app usage, IMEI, or serial number.",
                             style = MaterialTheme.typography.bodySmall,
                         )
+                    }
                     }
                 }
             }
@@ -797,6 +822,50 @@ class MainActivity : ComponentActivity() {
                         "${error.message ?: "Payment request outcome is unknown."} Retry using the same request."
                 }
             } finally {
+                runOnUiThread { isWorking = false }
+            }
+        }
+    }
+
+    private fun downloadAgreement() {
+        val baseUrl = validatedBaseUrl(apiBaseUrl) ?: return
+        val credential = try {
+            tokenStore.readToken()
+        } catch (_: Exception) {
+            null
+        } ?: return
+        isWorking = true
+        statusMessage = ""
+        executor.execute {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = URL("$baseUrl/api/device/agreement-document").openConnection() as HttpURLConnection
+                connection.requestMethod = "GET"
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 30_000
+                connection.setRequestProperty("Authorization", "Bearer $credential")
+                connection.setRequestProperty("User-Agent", userAgent())
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (status !in 200..299) {
+                    throw IOException("Agreement could not be downloaded (HTTP $status).")
+                }
+                runOnUiThread {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "FonLock Financing Agreement")
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    startActivity(Intent.createChooser(shareIntent, "Save or share loan agreement"))
+                    statusMessage = "Loan agreement ready."
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    statusMessage = friendlyNetworkError(error)
+                }
+            } finally {
+                connection?.disconnect()
                 runOnUiThread { isWorking = false }
             }
         }

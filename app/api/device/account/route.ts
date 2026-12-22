@@ -70,6 +70,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       originalPrice: true,
       deposit: true,
       financedAmount: true,
+      instalmentAmount: true,
       frequency: true,
       startsAt: true,
       endsAt: true,
@@ -79,6 +80,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       customer: {
         select: {
           fullName: true,
+          phone: true,
           reference: true,
         },
       },
@@ -87,6 +89,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         select: {
           manufacturer: true,
           model: true,
+          serialNumber: true,
+          imei: true,
           androidVersion: true,
           status: true,
           lastConnectedAt: true,
@@ -127,7 +131,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         orderBy: { createdAt: "desc" },
         take: 20,
         select: {
+          id: true,
           amount: true,
+          provider: true,
           status: true,
           providerReference: true,
           createdAt: true,
@@ -192,6 +198,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       ) ?? null
     : null;
 
+  const overdueInstalments = schedule.filter((item) => item.status === "OVERDUE");
+  const overdueCents = overdueInstalments.reduce(
+    (sum, item) => sum + (item.amountCents - item.paidCents),
+    0n,
+  );
+  const lastConfirmedPayment =
+    agreement.payments.find((p) => p.status === "CONFIRMED") ?? null;
+  const hasPendingPayment = agreement.payments.some((p) => p.status === "PENDING");
+  const maskedImei = agreement.device.imei
+    ? `${"*".repeat(Math.max(0, agreement.device.imei.length - 4))}${agreement.device.imei.slice(-4)}`
+    : null;
+
   return NextResponse.json(
     {
       customer: agreement.customer,
@@ -202,6 +220,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         originalPrice: agreement.originalPrice.toFixed(2),
         deposit: agreement.deposit.toFixed(2),
         financedAmount: agreement.financedAmount.toFixed(2),
+        instalmentAmount: agreement.instalmentAmount.toFixed(2),
         frequency: agreement.frequency,
         startsAt: agreement.startsAt.toISOString(),
         endsAt: agreement.endsAt?.toISOString() ?? null,
@@ -212,8 +231,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         paid: formatKesCents(summary.paidCents),
         outstanding: formatKesCents(summary.outstandingCents),
         waived: formatKesCents(summary.waivedCents),
+        overdue: formatKesCents(overdueCents),
+        overdueCount: overdueInstalments.length,
+        hasPendingPayment,
         progressPercent: summary.progressPercent,
       },
+      lastPayment: lastConfirmedPayment
+        ? {
+            amount: lastConfirmedPayment.amount.toFixed(2),
+            receipt: lastConfirmedPayment.providerReference,
+            confirmedAt: lastConfirmedPayment.confirmedAt?.toISOString() ?? null,
+          }
+        : null,
       nextInstalment: nextInstalment
         ? {
             sequence: nextInstalment.sequence,
@@ -239,7 +268,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         status: instalment.status,
       })),
       payments: agreement.payments.map((payment) => ({
+        id: payment.id,
         amount: payment.amount.toFixed(2),
+        provider: payment.provider,
         status: payment.status,
         receipt: payment.providerReference,
         createdAt: payment.createdAt.toISOString(),
@@ -248,6 +279,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       device: {
         manufacturer: agreement.device.manufacturer,
         model: agreement.device.model,
+        serialNumber: agreement.device.serialNumber,
+        maskedImei,
         androidVersion: agreement.device.androidVersion,
         status: agreement.device.status,
         lastConnectedAt: agreement.device.lastConnectedAt?.toISOString() ?? null,
