@@ -6,6 +6,7 @@ FonLock is being bootstrapped as a responsible device-financing management platf
 
 - Node.js 20.9 or later
 - PostgreSQL
+- JDK 17 and Android SDK Platform 35 for local Android builds
 
 ## Local development
 
@@ -28,7 +29,8 @@ To provision the first super administrator, set `BOOTSTRAP_SUPER_ADMIN_EMAIL` an
 - The authentication API uses same-origin checks and Vercel's trusted `x-vercel-forwarded-for` header in production. Configure independent `SESSION_SECRET` and `RATE_LIMIT_SECRET` values before using it.
 - Database models establish tenant-scoped relations and store activation-code hashes rather than plaintext codes.
 - M-Pesa Daraja STK requests and callbacks have a server-side implementation. Callbacks are bound to a per-payment secret, checked against the requested amount and phone, verified with Daraja's status query, and recorded idempotently. Configure valid sandbox credentials and a publicly reachable HTTPS callback URL before testing; no live M-Pesa request has been made.
-- The payment API only accepts payments for active agreements. Agreement acceptance, production payment reconciliation/operations, Android enrolment, device command execution, and production account provisioning remain incomplete. Do not use this starter with real customer data or devices.
+- The Android app is a minimal Compose companion that reports Android Device Owner status. It applies no device policies; supported enterprise provisioning and informed device-owner consent are prerequisites for any future management features.
+- The payment API only accepts payments for active agreements. Agreement acceptance, production payment reconciliation/operations, full Android enrolment, device command execution, and production account provisioning remain incomplete. Do not use this starter with real customer data or devices.
 - Do not apply a device restriction based only on a customer-submitted payment or an unverified provider callback.
 - Keep secrets in environment variables; never commit `.env`, signing keys, or credentials.
 
@@ -37,5 +39,7 @@ To provision the first super administrator, set `BOOTSTRAP_SUPER_ADMIN_EMAIL` an
 This starter has not been deployed. For Daraja sandbox testing, set `MPESA_ENV=sandbox`, use sandbox-issued `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`, `MPESA_SHORTCODE`, and `MPESA_PASSKEY`, set `MPESA_TRANSACTION_TYPE` to the transaction type issued for the shortcode, and set `MPESA_CALLBACK_URL` to the public HTTPS base URL ending in `/api/payments/mpesa/callback` (without a query string).
 
 An authenticated business user can request an STK push with `POST /api/business/agreements/{agreementId}/payments/mpesa`, a unique `Idempotency-Key` header, and JSON `{ "phone": "+2547XXXXXXXX", "amount": "100.00" }`. A `202` response means the request is pending, not proof of payment. Reuse the same idempotency key to safely retry an identical request. Do not mark an agreement paid or apply a device restriction from that response alone.
+
+Build the Android debug APK locally with `android\gradlew.bat --no-daemon :app:assembleDebug` on Windows (or `./gradlew --no-daemon :app:assembleDebug` on macOS/Linux) after installing JDK 17 and Android SDK Platform 35. GitHub Actions builds and publishes an unsigned debug APK artifact when Android files change; this is not a release-signed APK.
 
 Do not enable production Daraja credentials until account provisioning, agreement acceptance, operations for payments with unknown outcomes, and integration/security testing are complete.
