@@ -11,6 +11,7 @@ export type DeviceRow = {
   androidVersion: string | null;
   serialNumber: string | null;
   status: string;
+  lastConnectedAt: string | null;
   createdAt: string;
   customer: { fullName: string; reference: string };
 };
@@ -143,7 +144,7 @@ export default function DeviceManager({
           <div className="table-wrap">
             <table className="data-table">
               <thead>
-                <tr><th>Device</th><th>Customer</th><th>Android</th><th>Status</th><th>Serial</th></tr>
+                <tr><th>Device</th><th>Customer</th><th>Android</th><th>Status</th><th>Last check-in</th><th>Serial</th></tr>
               </thead>
               <tbody>
                 {devices.map((device) => (
@@ -152,6 +153,7 @@ export default function DeviceManager({
                     <td>{device.customer.fullName}<small>{device.customer.reference}</small></td>
                     <td>{device.androidVersion ?? "—"}</td>
                     <td>{device.status}</td>
+                    <td>{device.lastConnectedAt ? new Date(device.lastConnectedAt).toLocaleString("en-KE") : "Never"}</td>
                     <td>{device.serialNumber ?? "—"}</td>
                   </tr>
                 ))}

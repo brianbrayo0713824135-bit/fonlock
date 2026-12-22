@@ -39,6 +39,7 @@ export default async function AgreementsPage() {
           frequency: true,
           startsAt: true,
           status: true,
+          customerAcceptedAt: true,
           customer: { select: { fullName: true, reference: true } },
           device: { select: { manufacturer: true, model: true } },
           _count: { select: { instalments: true, payments: true } },
@@ -59,6 +60,7 @@ export default async function AgreementsPage() {
     financedAmount: agreement.financedAmount.toFixed(2),
     instalmentAmount: agreement.instalmentAmount.toFixed(2),
     startsAt: agreement.startsAt.toISOString(),
+    customerAcceptedAt: agreement.customerAcceptedAt?.toISOString() ?? null,
   }));
 
   return (
@@ -77,7 +79,7 @@ export default async function AgreementsPage() {
         <p className="eyebrow">BUSINESS MANAGEMENT</p>
         <h1 className="dashboard-title">Financing agreements</h1>
         <p className="dashboard-subtitle">
-          Schedules use exact KES decimals and cap generated instalments at 1,200 per agreement.
+          Share draft terms for explicit customer acceptance. Device codes are one-time and enable reporting only; they do not enable restrictions.
         </p>
         <AgreementManager
           agreements={agreements}

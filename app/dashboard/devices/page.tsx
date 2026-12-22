@@ -28,6 +28,7 @@ export default async function DevicesPage() {
         androidVersion: true,
         serialNumber: true,
         status: true,
+        lastConnectedAt: true,
         createdAt: true,
         customer: { select: { fullName: true, reference: true } },
       },
@@ -40,6 +41,7 @@ export default async function DevicesPage() {
   const customers: CustomerOption[] = customerRecords;
   const devices: DeviceRow[] = deviceRecords.map((device) => ({
     ...device,
+    lastConnectedAt: device.lastConnectedAt?.toISOString() ?? null,
     createdAt: device.createdAt.toISOString(),
   }));
 
@@ -59,7 +61,7 @@ export default async function DevicesPage() {
         <p className="eyebrow">BUSINESS MANAGEMENT</p>
         <h1 className="dashboard-title">Devices</h1>
         <p className="dashboard-subtitle">
-          Device registration does not enrol or restrict a phone.
+          Device registration does not enrol or restrict a phone. Enrolled devices report status only.
         </p>
         <DeviceManager customers={customers} devices={devices} />
       </section>
