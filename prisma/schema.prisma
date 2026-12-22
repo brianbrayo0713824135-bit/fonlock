@@ -1,0 +1,366 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  BUSINESS_ADMIN
+  BUSINESS_STAFF
+}
+
+enum BusinessStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+enum DeviceStatus {
+  REGISTERED
+  ENROLLED
+  LIMITED_MANAGEMENT
+  ACTIVE
+  RESTRICTED
+  RELEASED
+}
+
+enum AgreementStatus {
+  DRAFT
+  ACTIVE
+  COMPLETED
+  DISPUTED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  CONFIRMED
+  FAILED
+  REVERSED
+}
+
+enum InstalmentStatus {
+  SCHEDULED
+  PAID
+  OVERDUE
+  WAIVED
+}
+
+enum EnrolmentMethod {
+  ANDROID_ENTERPRISE
+  OEM_SUPPORTED
+  LIMITED_MANAGEMENT
+}
+
+enum DeviceCommandType {
+  RESTRICT
+  RELEASE
+}
+
+enum DeviceCommandStatus {
+  QUEUED
+  SENT
+  SUCCEEDED
+  FAILED
+  EXPIRED
+  CANCELLED
+}
+
+enum SubscriptionStatus {
+  TRIAL
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+}
+
+model Business {
+  id        String         @id @default(uuid()) @db.Uuid
+  name      String
+  status    BusinessStatus @default(PENDING)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  users      User[]
+  customers  Customer[]
+  devices    Device[]
+  agreements FinancingAgreement[]
+  instalments Instalment[]
+  payments   Payment[]
+  callbacks  PaymentCallback[]
+  enrolments DeviceEnrolment[]
+  commands   DeviceCommand[]
+  notifications Notification[]
+  subscription Subscription?
+  auditLogs  AuditLog[]
+
+  @@index([status, createdAt])
+}
+
+model User {
+  id         String   @id @default(uuid()) @db.Uuid
+  businessId String?  @db.Uuid
+  email      String   @unique
+  passwordHash String
+  role       UserRole
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business Business? @relation(fields: [businessId], references: [id], onDelete: Restrict)
+
+  @@index([businessId, role])
+}
+
+model Customer {
+  id         String   @id @default(uuid()) @db.Uuid
+  businessId String   @db.Uuid
+  fullName   String
+  phone      String
+  email      String?
+  reference  String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business   Business             @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  devices    Device[]
+  agreements FinancingAgreement[]
+  notifications Notification[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, reference])
+  @@index([businessId, phone])
+}
+
+model Device {
+  id             String       @id @default(uuid()) @db.Uuid
+  businessId     String       @db.Uuid
+  customerId     String       @db.Uuid
+  manufacturer   String
+  model          String
+  androidVersion String?
+  serialNumber   String?
+  imei           String?
+  enrolmentId    String?
+  status         DeviceStatus @default(REGISTERED)
+  lastConnectedAt DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  business   Business             @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer   Customer             @relation(fields: [businessId, customerId], references: [businessId, id], onDelete: Restrict)
+  agreements FinancingAgreement[]
+  enrolments DeviceEnrolment[]
+  commands   DeviceCommand[]
+  policy     DevicePolicy?
+
+  @@unique([businessId, id])
+  @@unique([businessId, customerId, id])
+  @@unique([businessId, serialNumber])
+  @@index([businessId, customerId])
+}
+
+model FinancingAgreement {
+  id               String          @id @default(uuid()) @db.Uuid
+  businessId       String          @db.Uuid
+  customerId       String          @db.Uuid
+  deviceId         String          @db.Uuid
+  agreementNumber  String
+  originalPrice    Decimal         @db.Decimal(12, 2)
+  deposit          Decimal         @db.Decimal(12, 2)
+  financedAmount   Decimal         @db.Decimal(12, 2)
+  instalmentAmount Decimal         @db.Decimal(12, 2)
+  frequency        String
+  startsAt         DateTime
+  endsAt           DateTime?
+  gracePeriodDays  Int             @default(0)
+  status           AgreementStatus @default(DRAFT)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer Customer  @relation(fields: [businessId, customerId], references: [businessId, id], onDelete: Restrict)
+  device   Device    @relation(fields: [businessId, customerId, deviceId], references: [businessId, customerId, id], onDelete: Restrict)
+  payments Payment[]
+  activationCodes ActivationCode[]
+  instalments Instalment[]
+
+  @@unique([businessId, agreementNumber])
+  @@unique([businessId, id])
+  @@index([businessId, status])
+}
+
+model ActivationCode {
+  id          String    @id @default(uuid()) @db.Uuid
+  businessId  String    @db.Uuid
+  agreementId String    @db.Uuid
+  codeHash    String    @unique
+  expiresAt   DateTime
+  usedAt      DateTime?
+  attempts    Int       @default(0)
+  createdAt   DateTime  @default(now())
+
+  agreement FinancingAgreement @relation(fields: [businessId, agreementId], references: [businessId, id], onDelete: Restrict)
+
+  @@index([businessId, expiresAt])
+}
+
+model Payment {
+  id                String        @id @default(uuid()) @db.Uuid
+  businessId        String        @db.Uuid
+  agreementId       String        @db.Uuid
+  amount            Decimal       @db.Decimal(12, 2)
+  currency          String        @default("KES")
+  status            PaymentStatus @default(PENDING)
+  providerReference String?
+  createdAt         DateTime      @default(now())
+  confirmedAt       DateTime?
+
+  business   Business           @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  agreement  FinancingAgreement @relation(fields: [businessId, agreementId], references: [businessId, id], onDelete: Restrict)
+  callbacks  PaymentCallback[]
+
+  @@unique([businessId, id])
+  @@unique([businessId, providerReference])
+  @@index([businessId, agreementId, status])
+}
+
+model PaymentCallback {
+  id            String   @id @default(uuid()) @db.Uuid
+  businessId    String   @db.Uuid
+  paymentId     String   @db.Uuid
+  callbackKey   String
+  payloadHash   String
+  receivedAt    DateTime @default(now())
+  processedAt   DateTime?
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  payment  Payment  @relation(fields: [businessId, paymentId], references: [businessId, id], onDelete: Restrict)
+
+  @@unique([businessId, callbackKey])
+  @@index([businessId, paymentId, receivedAt])
+}
+
+model Instalment {
+  id          String          @id @default(uuid()) @db.Uuid
+  businessId  String          @db.Uuid
+  agreementId String          @db.Uuid
+  sequence    Int
+  amount      Decimal         @db.Decimal(12, 2)
+  dueAt       DateTime
+  status      InstalmentStatus @default(SCHEDULED)
+  paidAt      DateTime?
+
+  business  Business           @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  agreement FinancingAgreement @relation(fields: [businessId, agreementId], references: [businessId, id], onDelete: Restrict)
+
+  @@unique([businessId, agreementId, sequence])
+  @@index([businessId, status, dueAt])
+}
+
+model DeviceEnrolment {
+  id          String         @id @default(uuid()) @db.Uuid
+  businessId  String         @db.Uuid
+  deviceId    String         @db.Uuid
+  method      EnrolmentMethod
+  consentedAt DateTime
+  enrolledAt  DateTime?
+  endedAt     DateTime?
+  createdAt   DateTime       @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  device   Device   @relation(fields: [businessId, deviceId], references: [businessId, id], onDelete: Restrict)
+
+  @@index([businessId, deviceId, createdAt])
+}
+
+model DevicePolicy {
+  id                  String   @id @default(uuid()) @db.Uuid
+  businessId          String   @db.Uuid
+  deviceId            String   @db.Uuid
+  restrictionsEnabled Boolean  @default(false)
+  gracePeriodDays     Int      @default(0)
+  updatedAt           DateTime @updatedAt
+
+  device Device @relation(fields: [businessId, deviceId], references: [businessId, id], onDelete: Restrict)
+
+  @@unique([businessId, deviceId])
+}
+
+model DeviceCommand {
+  id             String             @id @default(uuid()) @db.Uuid
+  businessId     String             @db.Uuid
+  deviceId       String             @db.Uuid
+  type           DeviceCommandType
+  status         DeviceCommandStatus @default(QUEUED)
+  idempotencyKey String
+  expiresAt      DateTime
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  business Business            @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  device   Device              @relation(fields: [businessId, deviceId], references: [businessId, id], onDelete: Restrict)
+  result   DeviceCommandResult?
+
+  @@unique([businessId, id])
+  @@unique([businessId, idempotencyKey])
+  @@index([businessId, status, expiresAt])
+}
+
+model DeviceCommandResult {
+  id          String   @id @default(uuid()) @db.Uuid
+  businessId  String   @db.Uuid
+  commandId   String   @db.Uuid
+  outcome     String
+  receivedAt  DateTime @default(now())
+
+  command DeviceCommand @relation(fields: [businessId, commandId], references: [businessId, id], onDelete: Restrict)
+
+  @@unique([businessId, commandId])
+}
+
+model Notification {
+  id         String   @id @default(uuid()) @db.Uuid
+  businessId String   @db.Uuid
+  customerId String   @db.Uuid
+  channel    String
+  message    String
+  sentAt     DateTime?
+  createdAt  DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  customer Customer @relation(fields: [businessId, customerId], references: [businessId, id], onDelete: Restrict)
+
+  @@index([businessId, customerId, createdAt])
+}
+
+model Subscription {
+  id         String             @id @default(uuid()) @db.Uuid
+  businessId String             @unique @db.Uuid
+  plan       String
+  status     SubscriptionStatus @default(TRIAL)
+  startsAt   DateTime
+  endsAt     DateTime?
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  businessId String?  @db.Uuid
+  actorId    String?  @db.Uuid
+  action     String
+  targetType String
+  targetId   String?
+  createdAt  DateTime @default(now())
+
+  business Business? @relation(fields: [businessId], references: [id], onDelete: Restrict)
+
+  @@index([businessId, createdAt])
+  @@index([actorId, createdAt])
+}
