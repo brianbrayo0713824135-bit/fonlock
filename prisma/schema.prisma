@@ -257,6 +257,7 @@ model ActivationCode {
   codeHash    String    @unique
   expiresAt   DateTime
   usedAt      DateTime?
+  revokedAt   DateTime?
   attempts    Int       @default(0)
   createdAt   DateTime  @default(now())
 

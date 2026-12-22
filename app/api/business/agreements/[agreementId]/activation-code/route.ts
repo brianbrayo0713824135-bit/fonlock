@@ -102,9 +102,10 @@ export async function POST(
         businessId: access.actor.businessId,
         agreementId,
         usedAt: null,
+        revokedAt: null,
         expiresAt: { gt: now },
       },
-      data: { expiresAt: now },
+      data: { expiresAt: now, revokedAt: now },
     });
     await transaction.activationCode.create({
       data: {
@@ -144,4 +145,87 @@ export async function POST(
     { code, expiresAt: expiresAt.toISOString(), managementMode: "reporting-only" },
     { status: 201, headers: { "Cache-Control": "no-store" } },
   );
+}
+
+export async function GET(
+  request: NextRequest,
+  routeContext: RouteContext,
+): Promise<NextResponse> {
+  const access = await getTenantActor(request, "devices.read");
+  if (!access.ok) {
+    return errorResponse(
+      access.status === 401 ? "Authentication required." : "Forbidden.",
+      access.status,
+    );
+  }
+  const { agreementId } = await routeContext.params;
+  if (!UUID_PATTERN.test(agreementId)) {
+    return errorResponse("Agreement ID is invalid.", 400);
+  }
+  const now = new Date();
+  const codes = await prisma.activationCode.findMany({
+    where: { businessId: access.actor.businessId, agreementId },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+    select: { id: true, expiresAt: true, usedAt: true, revokedAt: true, attempts: true, createdAt: true },
+  });
+  return NextResponse.json({
+    codes: codes.map((code) => ({
+      id: code.id,
+      status: code.usedAt
+        ? "USED"
+        : code.revokedAt
+          ? "REVOKED"
+          : code.expiresAt <= now
+            ? "EXPIRED"
+            : "ACTIVE",
+      expiresAt: code.expiresAt.toISOString(),
+      usedAt: code.usedAt?.toISOString() ?? null,
+      attempts: code.attempts,
+      createdAt: code.createdAt.toISOString(),
+    })),
+  }, { headers: { "Cache-Control": "no-store" } });
+}
+
+export async function DELETE(
+  request: NextRequest,
+  routeContext: RouteContext,
+): Promise<NextResponse> {
+  const access = await getTenantActor(request, "devices.write");
+  if (!access.ok) {
+    return errorResponse(
+      access.status === 401 ? "Authentication required." : "Forbidden.",
+      access.status,
+    );
+  }
+  if (!hasTrustedOrigin(request)) {
+    return errorResponse("Request origin is not allowed.", 403);
+  }
+  const { agreementId } = await routeContext.params;
+  if (!UUID_PATTERN.test(agreementId)) {
+    return errorResponse("Agreement ID is invalid.", 400);
+  }
+  const now = new Date();
+  const revoked = await prisma.activationCode.updateMany({
+    where: {
+      businessId: access.actor.businessId,
+      agreementId,
+      usedAt: null,
+      revokedAt: null,
+      expiresAt: { gt: now },
+    },
+    data: { expiresAt: now, revokedAt: now },
+  });
+  if (revoked.count > 0) {
+    await prisma.auditLog.create({
+      data: {
+        businessId: access.actor.businessId,
+        actorId: access.actor.userId,
+        action: "DEVICE_ACTIVATION_CODES_REVOKED",
+        targetType: "FINANCING_AGREEMENT",
+        targetId: agreementId,
+      },
+    });
+  }
+  return NextResponse.json({ revoked: revoked.count }, { headers: { "Cache-Control": "no-store" } });
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { CustomerOption } from "@/components/DeviceManager";
 import {
@@ -70,6 +70,19 @@ export default function AgreementManager({
   >({});
   const [activationErrors, setActivationErrors] = useState<Record<string, string>>({});
   const [creatingActivationCodeId, setCreatingActivationCodeId] = useState<string | null>(null);
+  const [activationHistory, setActivationHistory] = useState<
+    Record<string, Array<{ id: string; status: string; expiresAt: string; usedAt: string | null; createdAt: string }>>
+  >({});
+
+  useEffect(() => {
+    if (!canManageDevices) return;
+    void Promise.all(agreements.map(async (agreement) => {
+      const response = await fetch(`/api/business/agreements/${agreement.id}/activation-code`, { cache: "no-store" });
+      if (!response.ok) return [agreement.id, []] as const;
+      const result = await response.json() as { codes?: Array<{ id: string; status: string; expiresAt: string; usedAt: string | null; createdAt: string }> };
+      return [agreement.id, result.codes ?? []] as const;
+    })).then((entries) => setActivationHistory(Object.fromEntries(entries)));
+  }, [agreements, canManageDevices]);
   const schedulePreview = useMemo(() => {
     const priceCents = parseKesAmount(originalPrice);
     const depositCents = parseKesAmount(deposit);
@@ -216,6 +229,13 @@ export default function AgreementManager({
         ...current,
         [agreementId]: { code, expiresAt },
       }));
+      setActivationHistory((current) => ({
+        ...current,
+        [agreementId]: [
+          { id: "new", status: "ACTIVE", expiresAt, usedAt: null, createdAt: new Date().toISOString() },
+          ...(current[agreementId] ?? []),
+        ],
+      }));
     } catch {
       setActivationErrors((current) => ({
         ...current,
@@ -224,6 +244,17 @@ export default function AgreementManager({
     } finally {
       setCreatingActivationCodeId(null);
     }
+  }
+
+  async function revokeActivationCodes(agreementId: string) {
+    const response = await fetch(`/api/business/agreements/${agreementId}/activation-code`, { method: "DELETE" });
+    if (!response.ok) return;
+    setActivationHistory((current) => ({
+      ...current,
+      [agreementId]: (current[agreementId] ?? []).map((code) =>
+        code.status === "ACTIVE" ? { ...code, status: "REVOKED" } : code,
+      ),
+    }));
   }
 
   return (
@@ -497,7 +528,21 @@ export default function AgreementManager({
                               <small>
                                 One-time code; expires {new Date(activationCodes[agreement.id].expiresAt).toLocaleString("en-KE")}. It only enables reporting, not device restrictions.
                               </small>
+                              <button
+                                className="text-button danger-button"
+                                onClick={() => void revokeActivationCodes(agreement.id)}
+                                type="button"
+                              >
+                                Revoke active codes
+                              </button>
                             </>
+                          ) : null}
+                          {canManageDevices && activationHistory[agreement.id]?.length ? (
+                            <small>
+                              Activation history: {activationHistory[agreement.id].slice(0, 5).map((code) =>
+                                `${code.status} (${new Date(code.createdAt).toLocaleDateString("en-KE")})`,
+                              ).join(" • ")}
+                            </small>
                           ) : null}
                           {canManageDevices && activationErrors[agreement.id] ? (
                             <small className="form-error" role="alert">
