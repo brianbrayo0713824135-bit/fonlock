@@ -12,6 +12,7 @@ type DeviceAuthentication =
       businessId: string;
       deviceId: string;
       deviceStatus: string;
+      credentialTokenHash: string;
     }
   | {
       ok: false;
@@ -40,6 +41,7 @@ export async function authenticateDeviceRequest(
       businessId: true,
       deviceId: true,
       revokedAt: true,
+      tokenHash: true,
       device: { select: { status: true } },
     },
   });
@@ -64,5 +66,6 @@ export async function authenticateDeviceRequest(
     businessId: credential.businessId,
     deviceId: credential.deviceId,
     deviceStatus: credential.device.status,
+    credentialTokenHash: credential.tokenHash,
   };
 }

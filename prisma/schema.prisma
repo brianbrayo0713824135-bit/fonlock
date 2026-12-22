@@ -417,9 +417,13 @@ model DeviceCommand {
   id             String             @id @default(uuid()) @db.Uuid
   businessId     String             @db.Uuid
   deviceId       String             @db.Uuid
+  agreementId    String?            @db.Uuid
   type           DeviceCommandType
   status         DeviceCommandStatus @default(QUEUED)
   idempotencyKey String
+  nonce          String
+  reason         String?
+  signature      String?
   expiresAt      DateTime
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
@@ -438,6 +442,7 @@ model DeviceCommandResult {
   businessId  String   @db.Uuid
   commandId   String   @db.Uuid
   outcome     String
+  deviceOwnerReported Boolean?
   receivedAt  DateTime @default(now())
 
   command DeviceCommand @relation(fields: [businessId, commandId], references: [businessId, id], onDelete: Restrict)
