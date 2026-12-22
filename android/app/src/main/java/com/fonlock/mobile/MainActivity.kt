@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
+import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +39,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.security.MessageDigest
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 class MainActivity : ComponentActivity() {
     private var isDeviceOwner by mutableStateOf(false)
@@ -56,6 +60,7 @@ class MainActivity : ComponentActivity() {
     private var customerPassword by mutableStateOf("")
     private var customerSessionCookie by mutableStateOf("")
     private var customerAccountData by mutableStateOf<JSONObject?>(null)
+    private var managementRestricted by mutableStateOf(false)
     private lateinit var tokenStore: DeviceTokenStore
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -93,6 +98,16 @@ class MainActivity : ComponentActivity() {
                             style = MaterialTheme.typography.headlineLarge,
                         )
                         Spacer(modifier = Modifier.height(16.dp))
+                        if (managementRestricted) {
+                            Text(
+                                "FonLock payment mode",
+                                style = MaterialTheme.typography.headlineMedium,
+                            )
+                            Text(
+                                "An authorised restriction is active. Use FonLock support and verified payment channels. Emergency calling remains available under Android.",
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                        }
                         Text(
                             text = if (hasDeviceCredential) {
                                 "Customer financing account"
@@ -609,6 +624,7 @@ class MainActivity : ComponentActivity() {
                     credential,
                 )
                 val account = getJson("$baseUrl/api/device/account", credential)
+                reconcileCommands(baseUrl, credential)
                 runOnUiThread {
                     accountData = account
                     statusMessage = "Status received: ${response.optString("status")}. Server mode is reporting only; no restrictions were applied."
@@ -764,6 +780,81 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun reconcileCommands(baseUrl: String, credential: String) {
+        val response = getJson("$baseUrl/api/device/commands", credential)
+        val commands = response.optJSONArray("commands") ?: JSONArray()
+        for (index in 0 until commands.length()) {
+            val command = commands.optJSONObject(index) ?: continue
+            val id = command.optString("id")
+            val type = command.optString("type")
+            val nonce = command.optString("nonce")
+            val agreementId = command.optString("agreementId")
+            val expiresAt = command.optString("expiresAt")
+            val signature = command.optString("signature")
+            val payload = listOf(id, type, nonce, agreementId, expiresAt).joinToString(".")
+            val credentialHash = MessageDigest.getInstance("SHA-256")
+                .digest(credential.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+            val expectedSignature = hmacBase64Url(credentialHash, payload)
+            if (signature != expectedSignature) {
+                postJson(
+                    "$baseUrl/api/device/commands",
+                    JSONObject()
+                        .put("commandId", id)
+                        .put("outcome", "FAILED")
+                        .put("detail", "Signature verification failed"),
+                    credential,
+                )
+                continue
+            }
+
+            val policyManager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
+            val deviceOwner = policyManager.isDeviceOwnerApp(packageName)
+            val admin = ComponentName(this, FonLockAdminReceiver::class.java)
+            val outcome = if (!deviceOwner) {
+                "FAILED"
+            } else {
+                try {
+                    if (type == "RESTRICT") {
+                        policyManager.setLockTaskPackages(admin, arrayOf(packageName))
+                        runOnUiThread {
+                            managementRestricted = true
+                            statusMessage = "Authorised management restriction received. FonLock payment mode is active."
+                            startLockTask()
+                        }
+                    } else if (type == "RELEASE") {
+                        runOnUiThread {
+                            stopLockTask()
+                            managementRestricted = false
+                            policyManager.setLockTaskPackages(admin, emptyArray())
+                            statusMessage = "Authorised FonLock restriction has been released."
+                        }
+                    }
+                    "SUCCEEDED"
+                } catch (error: Exception) {
+                    "FAILED"
+                }
+            }
+            postJson(
+                "$baseUrl/api/device/commands",
+                JSONObject()
+                    .put("commandId", id)
+                    .put("outcome", outcome)
+                    .put("deviceOwnerReported", deviceOwner),
+                credential,
+            )
+        }
+    }
+
+    private fun hmacBase64Url(key: String, payload: String): String {
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+        return android.util.Base64.encodeToString(
+            mac.doFinal(payload.toByteArray(Charsets.UTF_8)),
+            android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP,
+        )
+    }
+
     private fun buildDeviceReport(): JSONObject {
         val policyManager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val keyguardManager = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
@@ -787,6 +878,7 @@ class MainActivity : ComponentActivity() {
             .put("REPORTING_ONLY")
             .put("CUSTOMER_ACCOUNT")
             .put("MPESA_STK_REQUEST")
+            .put("DEVICE_OWNER_COMMAND_ACK")
 
         return JSONObject()
             .put("manufacturer", Build.MANUFACTURER.take(80))
