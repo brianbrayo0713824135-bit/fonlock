@@ -178,6 +178,7 @@ export async function GET(
             }
           : null,
         frequency: agreement.frequency,
+        gracePeriodDays: agreement.gracePeriodDays,
         startsAt: agreement.startsAt.toISOString(),
         endsAt: agreement.endsAt?.toISOString() ?? null,
         status: agreement.status,

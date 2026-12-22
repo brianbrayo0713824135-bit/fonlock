@@ -26,6 +26,7 @@ type PortalData = {
       status: string;
     } | null;
     frequency: string;
+    gracePeriodDays: number;
     startsAt: string;
     endsAt: string | null;
     status: string;
@@ -205,6 +206,7 @@ export default function CustomerAgreementPortal({ token }: { token: string }) {
               <div><dt>Paid toward financing</dt><dd>KES {data.agreement.balance.paid}</dd></div>
               <div><dt>Outstanding balance</dt><dd>KES {data.agreement.balance.outstanding}</dd></div>
               <div><dt>Instalment</dt><dd>KES {data.agreement.instalmentAmount} / {data.agreement.frequency.toLowerCase()}</dd></div>
+              <div><dt>Grace period</dt><dd>{data.agreement.gracePeriodDays} days</dd></div>
             </dl>
             <p className="portal-accepted">
               Repayment progress: <strong>{data.agreement.balance.progressPercent}%</strong>

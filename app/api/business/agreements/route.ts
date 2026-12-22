@@ -72,9 +72,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       financedAmount: true,
       instalmentAmount: true,
       frequency: true,
+      gracePeriodDays: true,
       startsAt: true,
       endsAt: true,
-      gracePeriodDays: true,
       status: true,
       createdAt: true,
       customer: { select: { fullName: true, reference: true } },
@@ -138,11 +138,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     instalmentAmount?: unknown;
     frequency?: unknown;
     startsAt?: unknown;
+    gracePeriodDays?: unknown;
   };
   const originalPrice = parseKesAmount(input.originalPrice);
   const deposit = parseKesAmount(input.deposit);
   const instalmentAmount = parseKesAmount(input.instalmentAmount);
   const startsAt = parseStartDate(input.startsAt);
+  const gracePeriodDays = input.gracePeriodDays ?? 0;
   if (
     typeof input.customerId !== "string" ||
     typeof input.deviceId !== "string" ||
@@ -156,7 +158,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     instalmentAmount <= 0n ||
     typeof input.frequency !== "string" ||
     !FREQUENCIES.has(input.frequency as InstalmentFrequency) ||
-    startsAt === null
+    startsAt === null ||
+    typeof gracePeriodDays !== "number" ||
+    !Number.isInteger(gracePeriodDays) ||
+    gracePeriodDays < 0 ||
+    gracePeriodDays > 365
   ) {
     return errorResponse("Agreement fields are invalid.", 400);
   }
@@ -208,6 +214,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         ),
         frequency,
         startsAt,
+        gracePeriodDays,
         endsAt: instalments.at(-1)?.dueAt ?? null,
         status: "DRAFT",
       },

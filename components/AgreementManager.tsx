@@ -3,6 +3,12 @@
 import { FormEvent, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { CustomerOption } from "@/components/DeviceManager";
+import {
+  formatKesCents,
+  parseKesAmount,
+  planInstalments,
+  type InstalmentFrequency,
+} from "@/lib/finance";
 
 export type AgreementRow = {
   id: string;
@@ -12,6 +18,7 @@ export type AgreementRow = {
   financedAmount: string;
   instalmentAmount: string;
   frequency: string;
+  gracePeriodDays: number;
   startsAt: string;
   status: string;
   customerAcceptedAt: string | null;
@@ -46,7 +53,8 @@ export default function AgreementManager({
   const [originalPrice, setOriginalPrice] = useState("");
   const [deposit, setDeposit] = useState("0.00");
   const [instalmentAmount, setInstalmentAmount] = useState("");
-  const [frequency, setFrequency] = useState("WEEKLY");
+  const [frequency, setFrequency] = useState<InstalmentFrequency>("WEEKLY");
+  const [gracePeriodDays, setGracePeriodDays] = useState("0");
   const [startsAt, setStartsAt] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -58,6 +66,46 @@ export default function AgreementManager({
   >({});
   const [activationErrors, setActivationErrors] = useState<Record<string, string>>({});
   const [creatingActivationCodeId, setCreatingActivationCodeId] = useState<string | null>(null);
+  const schedulePreview = useMemo(() => {
+    const priceCents = parseKesAmount(originalPrice);
+    const depositCents = parseKesAmount(deposit);
+    const instalmentCents = parseKesAmount(instalmentAmount);
+    if (
+      priceCents === null ||
+      depositCents === null ||
+      depositCents > priceCents ||
+      instalmentCents === null ||
+      instalmentCents <= 0n ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(startsAt)
+    ) {
+      return null;
+    }
+
+    const startDate = new Date(`${startsAt}T00:00:00.000Z`);
+    if (
+      Number.isNaN(startDate.getTime()) ||
+      startDate.toISOString().slice(0, 10) !== startsAt
+    ) {
+      return null;
+    }
+
+    try {
+      return {
+        instalments: planInstalments(
+          priceCents - depositCents,
+          instalmentCents,
+          frequency,
+          startDate,
+        ),
+        error: null,
+      };
+    } catch (previewError) {
+      if (previewError instanceof RangeError) {
+        return { instalments: [], error: previewError.message };
+      }
+      throw previewError;
+    }
+  }, [deposit, frequency, instalmentAmount, originalPrice, startsAt]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -75,6 +123,7 @@ export default function AgreementManager({
           instalmentAmount,
           frequency,
           startsAt,
+          gracePeriodDays: Number(gracePeriodDays),
         }),
       });
       if (!response.ok) {
@@ -85,6 +134,7 @@ export default function AgreementManager({
       setOriginalPrice("");
       setDeposit("0.00");
       setInstalmentAmount("");
+      setGracePeriodDays("0");
       setStartsAt("");
       router.refresh();
     } catch {
@@ -249,13 +299,26 @@ export default function AgreementManager({
             <label className="form-field">
               <span>Frequency</span>
               <select
-                onChange={(event) => setFrequency(event.target.value)}
+                onChange={(event) =>
+                  setFrequency(event.target.value as InstalmentFrequency)
+                }
                 value={frequency}
               >
                 <option value="DAILY">Daily</option>
                 <option value="WEEKLY">Weekly</option>
                 <option value="MONTHLY">Monthly</option>
               </select>
+            </label>
+            <label className="form-field">
+              <span>Grace period (days)</span>
+              <input
+                max={365}
+                min={0}
+                onChange={(event) => setGracePeriodDays(event.target.value)}
+                required
+                type="number"
+                value={gracePeriodDays}
+              />
             </label>
             <label className="form-field">
               <span>Agreement start date</span>
@@ -266,6 +329,45 @@ export default function AgreementManager({
                 value={startsAt}
               />
             </label>
+            {schedulePreview ? (
+              <div className="form-footnote" aria-live="polite">
+                {schedulePreview.error ? (
+                  <p>{schedulePreview.error}</p>
+                ) : schedulePreview.instalments.length === 0 ? (
+                  <p>No instalments: the deposit covers the full original price.</p>
+                ) : (
+                  <>
+                    <p>
+                      Preview: {schedulePreview.instalments.length} instalments
+                      totaling KES{" "}
+                      {formatKesCents(
+                        schedulePreview.instalments.reduce(
+                          (total, instalment) =>
+                            total + BigInt(instalment.amount.replace(".", "")),
+                          0n,
+                        ),
+                      )}
+                    </p>
+                    <ol>
+                      {schedulePreview.instalments.slice(0, 5).map((instalment) => (
+                        <li key={instalment.sequence}>
+                          {new Date(instalment.dueAt).toLocaleDateString("en-KE", {
+                            timeZone: "UTC",
+                          })}
+                          {" — "}KES {instalment.amount}
+                        </li>
+                      ))}
+                    </ol>
+                    {schedulePreview.instalments.length > 5 ? (
+                      <p>
+                        Plus {schedulePreview.instalments.length - 5} more
+                        instalments.
+                      </p>
+                    ) : null}
+                  </>
+                )}
+              </div>
+            ) : null}
           </>
         )}
         {error ? <p className="form-error" role="alert">{error}</p> : null}
@@ -298,7 +400,10 @@ export default function AgreementManager({
                     <td>{agreement.customer.fullName}<small>{agreement.device.manufacturer} {agreement.device.model}</small></td>
                     <td>KES {agreement.financedAmount}</td>
                     <td>KES {agreement.instalmentAmount} / {agreement.frequency.toLowerCase()}</td>
-                    <td>{agreement._count.instalments} instalments</td>
+                    <td>
+                      {agreement._count.instalments} instalments
+                      <small>{agreement.gracePeriodDays}-day grace period</small>
+                    </td>
                     <td>{agreement.status}</td>
                     <td>
                       {agreement.status === "DRAFT" ? (

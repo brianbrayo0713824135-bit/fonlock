@@ -1,3 +1,4 @@
+import Link from "next/link";
 import LogoutButton from "@/components/LogoutButton";
 import { requireBusinessPageContext } from "@/lib/page-auth";
 import { prisma } from "@/lib/prisma";
@@ -65,6 +66,7 @@ export default async function PaymentsPage() {
                   <th>Phone</th>
                   <th>Provider receipt</th>
                   <th>Status</th>
+                  <th>Receipt</th>
                 </tr>
               </thead>
               <tbody>
@@ -83,6 +85,15 @@ export default async function PaymentsPage() {
                     <td>{payment.payerPhone ?? "—"}</td>
                     <td>{payment.providerReference ?? "—"}</td>
                     <td>{payment.status}</td>
+                    <td>
+                      {payment.status === "CONFIRMED" && payment.confirmedAt ? (
+                        <Link href={`/dashboard/payments/${payment.id}/receipt`}>
+                          View / save
+                        </Link>
+                      ) : (
+                        "Available after confirmation"
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

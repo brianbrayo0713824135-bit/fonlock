@@ -37,6 +37,7 @@ export default async function AgreementsPage() {
           financedAmount: true,
           instalmentAmount: true,
           frequency: true,
+          gracePeriodDays: true,
           startsAt: true,
           status: true,
           customerAcceptedAt: true,
