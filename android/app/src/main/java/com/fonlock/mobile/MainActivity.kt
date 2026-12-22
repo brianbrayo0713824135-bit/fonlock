@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -51,6 +52,10 @@ class MainActivity : ComponentActivity() {
     private var paymentMessage by mutableStateOf("")
     private var isWorking by mutableStateOf(false)
     private var statusMessage by mutableStateOf("")
+    private var customerEmail by mutableStateOf("")
+    private var customerPassword by mutableStateOf("")
+    private var customerSessionCookie by mutableStateOf("")
+    private var customerAccountData by mutableStateOf<JSONObject?>(null)
     private lateinit var tokenStore: DeviceTokenStore
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -65,6 +70,9 @@ class MainActivity : ComponentActivity() {
             savedBaseUrl
         }
         hasDeviceCredential = tokenStore.hasToken()
+        customerSessionCookie = getPreferences(MODE_PRIVATE)
+            .getString("customerSessionCookie", "")
+            .orEmpty()
 
         setContent {
             MaterialTheme {
@@ -121,6 +129,65 @@ class MainActivity : ComponentActivity() {
                             singleLine = true,
                         )
                         Spacer(modifier = Modifier.height(12.dp))
+                        if (customerSessionCookie.isBlank()) {
+                            Text("Customer account", style = MaterialTheme.typography.titleMedium)
+                            OutlinedTextField(
+                                value = customerEmail,
+                                onValueChange = { customerEmail = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Customer email") },
+                                singleLine = true,
+                            )
+                            OutlinedTextField(
+                                value = customerPassword,
+                                onValueChange = { customerPassword = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                label = { Text("Customer password") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                            )
+                            Button(
+                                onClick = { loginCustomer() },
+                                enabled = !isWorking && customerEmail.isNotBlank() && customerPassword.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(if (isWorking) "Working…" else "Sign in customer account") }
+                            Spacer(modifier = Modifier.height(18.dp))
+                        } else {
+                            Text("Customer account", style = MaterialTheme.typography.titleMedium)
+                            val customer = customerAccountData?.optJSONObject("customer")
+                            if (customer != null) {
+                                Text("Customer: ${customer.optString("fullName")}")
+                                Text("Phone: ${customer.optString("phone")}")
+                                customer.optString("email").takeIf { it.isNotBlank() && it != "null" }?.let {
+                                    Text("Email: $it")
+                                }
+                            } else {
+                                Text("Loading customer account…")
+                            }
+                            val agreements = customerAccountData?.optJSONArray("agreements")
+                            if (agreements != null) {
+                                for (index in 0 until agreements.length()) {
+                                    val agreement = agreements.optJSONObject(index) ?: continue
+                                    Text(
+                                        "${agreement.optString("agreementNumber")} · ${agreement.optString("status")} · " +
+                                            "KES ${agreement.optString("originalPrice")} original",
+                                    )
+                                    Text("Deposit: KES ${agreement.optString("deposit")}")
+                                    Text("Financed: KES ${agreement.optString("financedAmount")}")
+                                }
+                            }
+                            Button(
+                                onClick = { loadCustomerAccount() },
+                                enabled = !isWorking,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Refresh customer account") }
+                            Button(
+                                onClick = { logoutCustomer() },
+                                enabled = !isWorking,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Log out customer") }
+                            Spacer(modifier = Modifier.height(18.dp))
+                        }
                         if (!hasDeviceCredential) {
                             OutlinedTextField(
                                 value = activationCode,
@@ -312,6 +379,9 @@ class MainActivity : ComponentActivity() {
         if (hasDeviceCredential) {
             loadAccount()
         }
+        if (customerSessionCookie.isNotBlank()) {
+            loadCustomerAccount()
+        }
     }
 
     override fun onResume() {
@@ -323,6 +393,126 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         executor.shutdown()
         super.onDestroy()
+    }
+
+    private fun loginCustomer() {
+        val baseUrl = validatedBaseUrl(apiBaseUrl)
+        if (baseUrl == null) {
+            statusMessage = "Enter the production FonLock HTTPS URL."
+            return
+        }
+        isWorking = true
+        statusMessage = ""
+        executor.execute {
+            try {
+                val connection = URL("$baseUrl/api/customer/auth/login").openConnection() as HttpURLConnection
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 15_000
+                connection.instanceFollowRedirects = false
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.setRequestProperty("Accept", "application/json")
+                connection.setRequestProperty("Origin", baseUrl)
+                connection.setRequestProperty("User-Agent", "FonLock-Android/0.1.0")
+                val payload = JSONObject()
+                    .put("email", customerEmail.trim())
+                    .put("password", customerPassword)
+                connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val response = if (body.isBlank()) JSONObject() else JSONObject(body)
+                if (status !in 200..299) throw IOException(response.optString("error", "Sign-in failed."))
+                val cookie = connection.headerFields
+                    ?.entries
+                    ?.flatMap { entry -> if (entry.key.equals("set-cookie", ignoreCase = true)) entry.value else emptyList() }
+                    ?.firstNotNullOfOrNull { setCookie ->
+                        Regex("""(?:^|;\s*)fonlock_customer_session=([^;]+)""")
+                            .find(setCookie)
+                            ?.groupValues
+                            ?.getOrNull(1)
+                    }
+                    ?: throw IOException("FonLock did not return a customer session.")
+                getPreferences(MODE_PRIVATE).edit()
+                    .putString("customerSessionCookie", "fonlock_customer_session=$cookie")
+                    .apply()
+                runOnUiThread {
+                    customerSessionCookie = "fonlock_customer_session=$cookie"
+                    customerPassword = ""
+                    statusMessage = "Signed in."
+                    loadCustomerAccount()
+                }
+            } catch (failure: Exception) {
+                runOnUiThread { statusMessage = failure.message ?: "Sign-in failed." }
+            } finally {
+                runOnUiThread { isWorking = false }
+            }
+        }
+    }
+
+    private fun loadCustomerAccount() {
+        val baseUrl = validatedBaseUrl(apiBaseUrl)
+        if (baseUrl == null || customerSessionCookie.isBlank()) return
+        isWorking = true
+        executor.execute {
+            try {
+                val connection = URL("$baseUrl/api/customer/account").openConnection() as HttpURLConnection
+                connection.requestMethod = "GET"
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 15_000
+                connection.setRequestProperty("Accept", "application/json")
+                connection.setRequestProperty("Cookie", customerSessionCookie)
+                connection.setRequestProperty("User-Agent", "FonLock-Android/0.1.0")
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                val response = if (body.isBlank()) JSONObject() else JSONObject(body)
+                if (status !in 200..299) throw IOException(response.optString("error", "Unable to load account."));
+                runOnUiThread {
+                    customerAccountData = response
+                    statusMessage = ""
+                }
+            } catch (failure: Exception) {
+                runOnUiThread { statusMessage = failure.message ?: "Unable to load account." }
+            } finally {
+                runOnUiThread { isWorking = false }
+            }
+        }
+    }
+
+    private fun logoutCustomer() {
+        val baseUrl = validatedBaseUrl(apiBaseUrl)
+        if (baseUrl == null) return
+        isWorking = true
+        executor.execute {
+            try {
+                val connection = URL("$baseUrl/api/customer/auth/logout").openConnection() as HttpURLConnection
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 15_000
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.setRequestProperty("Origin", baseUrl)
+                connection.setRequestProperty("Cookie", customerSessionCookie)
+                connection.setRequestProperty("User-Agent", "FonLock-Android/0.1.0")
+                connection.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+                val status = connection.responseCode
+                if (status !in 200..299) throw IOException("Logout failed.")
+                getPreferences(MODE_PRIVATE).edit()
+                    .remove("customerSessionCookie")
+                    .apply()
+                runOnUiThread {
+                    customerSessionCookie = ""
+                    customerAccountData = null
+                    statusMessage = "Signed out."
+                }
+            } catch (failure: Exception) {
+                runOnUiThread { statusMessage = failure.message ?: "Logout failed." }
+            } finally {
+                runOnUiThread { isWorking = false }
+            }
+        }
     }
 
     private fun enrollDevice() {
