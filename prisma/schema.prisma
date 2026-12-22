@@ -111,6 +111,7 @@ model User {
   updatedAt  DateTime @updatedAt
 
   business Business? @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  sessions Session[]
 
   @@index([businessId, role])
 }
@@ -363,4 +364,27 @@ model AuditLog {
 
   @@index([businessId, createdAt])
   @@index([actorId, createdAt])
+}
+
+model Session {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  refreshTokenHash String    @unique
+  previousRefreshTokenHash String? @unique
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  lastUsedAt       DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, expiresAt])
+}
+
+model LoginRateLimit {
+  keyHash         String   @id
+  windowStartedAt DateTime @default(now())
+  attempts        Int      @default(0)
+  blockedUntil    DateTime?
+  updatedAt       DateTime @updatedAt
 }
