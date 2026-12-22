@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
+import { deviceCommandPayload, signDeviceCommand } from "@/lib/device-management";
 import {
   getMpesaAccessToken,
   getMpesaConfig,
@@ -310,6 +311,95 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
                   action: "AGREEMENT_COMPLETED",
                   targetType: "AGREEMENT",
                   targetId: payment.agreementId,
+                },
+              });
+            }
+          }
+
+          // Issue an authenticated RELEASE command if the device is currently restricted
+          // and no unpaid instalment remains past its agreement grace period.
+          const agreementForRelease = await transaction.financingAgreement.findFirst({
+            where: { id: payment.agreementId, businessId: payment.businessId },
+            select: {
+              deviceId: true,
+              gracePeriodDays: true,
+              device: {
+                select: {
+                  status: true,
+                  credentials: {
+                    where: { revokedAt: null },
+                    select: { tokenHash: true },
+                    take: 1,
+                  },
+                },
+              },
+            },
+          });
+          if (
+            agreementForRelease &&
+            agreementForRelease.device.status === "RESTRICTED" &&
+            agreementForRelease.device.credentials.length === 1
+          ) {
+            const graceCutoff = new Date(
+              Date.now() - agreementForRelease.gracePeriodDays * 24 * 60 * 60 * 1000,
+            );
+            const stillOverdue = await transaction.instalment.count({
+              where: {
+                businessId: payment.businessId,
+                agreementId: payment.agreementId,
+                status: { in: ["SCHEDULED", "PARTIALLY_PAID", "OVERDUE"] },
+                dueAt: { lt: graceCutoff },
+              },
+            });
+            if (stillOverdue === 0) {
+              const commandId = randomUUID();
+              const nonce = randomBytes(16).toString("hex");
+              const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+              const payload = deviceCommandPayload({
+                id: commandId,
+                type: "RELEASE",
+                nonce,
+                agreementId: payment.agreementId,
+                expiresAt,
+              });
+              const signature = signDeviceCommand(
+                agreementForRelease.device.credentials[0].tokenHash,
+                payload,
+              );
+              await transaction.deviceCommand.create({
+                data: {
+                  id: commandId,
+                  businessId: payment.businessId,
+                  deviceId: agreementForRelease.deviceId,
+                  agreementId: payment.agreementId,
+                  type: "RELEASE",
+                  idempotencyKey: `auto-release:${payment.id}`,
+                  nonce,
+                  reason: "Automatic release after verified M-Pesa payment cleared overdue balance.",
+                  signature,
+                  expiresAt,
+                },
+              });
+              await transaction.devicePolicy.upsert({
+                where: {
+                  businessId_deviceId: {
+                    businessId: payment.businessId,
+                    deviceId: agreementForRelease.deviceId,
+                  },
+                },
+                create: {
+                  businessId: payment.businessId,
+                  deviceId: agreementForRelease.deviceId,
+                  restrictionsEnabled: false,
+                },
+                update: { restrictionsEnabled: false },
+              });
+              await transaction.auditLog.create({
+                data: {
+                  businessId: payment.businessId,
+                  action: "DEVICE_AUTO_RELEASE_AUTHORISED",
+                  targetType: "DEVICE",
+                  targetId: agreementForRelease.deviceId,
                 },
               });
             }

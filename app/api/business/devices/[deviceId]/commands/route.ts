@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { hasTrustedOrigin } from "@/lib/auth";
 import { deviceCommandPayload, signDeviceCommand } from "@/lib/device-management";
 import { prisma } from "@/lib/prisma";
+import { mapPrismaError } from "@/lib/prisma-errors";
 import { readBoundedJson } from "@/lib/request-body";
 import { getTenantActor } from "@/lib/tenant-api";
 
@@ -19,6 +20,72 @@ function errorResponse(message: string, status: number) {
 }
 
 type RouteContext = { params: Promise<{ deviceId: string }> };
+
+export async function GET(request: NextRequest, context: RouteContext) {
+  const access = await getTenantActor(request, "devices.read");
+  if (!access.ok) {
+    return errorResponse(access.status === 401 ? "Authentication required." : "Forbidden.", access.status);
+  }
+  const { deviceId } = await context.params;
+  if (!UUID_PATTERN.test(deviceId)) return errorResponse("Device ID is invalid.", 400);
+
+  try {
+    const device = await prisma.device.findFirst({
+      where: { id: deviceId, businessId: access.actor.businessId },
+      select: { id: true },
+    });
+    if (!device) return errorResponse("Device not found.", 404);
+
+    const commands = await prisma.deviceCommand.findMany({
+      where: { businessId: access.actor.businessId, deviceId },
+      orderBy: [{ createdAt: "desc" }],
+      take: 25,
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        reason: true,
+        agreementId: true,
+        expiresAt: true,
+        createdAt: true,
+        result: {
+          select: {
+            outcome: true,
+            deviceOwnerReported: true,
+            receivedAt: true,
+          },
+        },
+      },
+    });
+    return NextResponse.json(
+      {
+        commands: commands.map((command) => ({
+          id: command.id,
+          type: command.type,
+          status: command.status,
+          reason: command.reason,
+          agreementId: command.agreementId,
+          expiresAt: command.expiresAt.toISOString(),
+          createdAt: command.createdAt.toISOString(),
+          result: command.result
+            ? {
+                outcome: command.result.outcome,
+                deviceOwnerReported: command.result.deviceOwnerReported,
+                receivedAt: command.result.receivedAt.toISOString(),
+              }
+            : null,
+        })),
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (error) {
+    const mapped = mapPrismaError(error);
+    if (mapped) {
+      return errorResponse(mapped.message, mapped.status);
+    }
+    throw error;
+  }
+}
 
 export async function POST(request: NextRequest, context: RouteContext) {
   const access = await getTenantActor(request, "devices.write");
@@ -120,8 +187,12 @@ export async function POST(request: NextRequest, context: RouteContext) {
       },
     }, { status: 201, headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    if ((error as { code?: string }).code === "P2002") {
-      return errorResponse("This idempotency key was already used.", 409);
+    const mapped = mapPrismaError(
+      error,
+      "This idempotency key was already used.",
+    );
+    if (mapped) {
+      return errorResponse(mapped.message, mapped.status);
     }
     throw error;
   }

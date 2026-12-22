@@ -47,8 +47,8 @@ export default function CustomerManager({
         body: JSON.stringify({ fullName, phone, email, accountPassword: accountPassword || undefined }),
       });
       if (!response.ok) {
-        const result = (await response.json()) as { error?: string };
-        setError(result.error ?? "Customer could not be created.");
+        const result = (await response.json().catch(() => ({}))) as { error?: string };
+        setError(result.error ?? `Customer could not be created (HTTP ${response.status}).`);
         return;
       }
       setFullName("");
@@ -95,8 +95,8 @@ export default function CustomerManager({
         },
       );
       if (!response.ok) {
-        const result = (await response.json()) as { error?: string };
-        setEditError(result.error ?? "Customer could not be updated.");
+        const result = (await response.json().catch(() => ({}))) as { error?: string };
+        setEditError(result.error ?? `Customer could not be updated (HTTP ${response.status}).`);
         return;
       }
       setEditingCustomer(null);
@@ -127,10 +127,9 @@ export default function CustomerManager({
           <span>Phone number</span>
           <input
             autoComplete="tel"
-            maxLength={13}
+            maxLength={16}
             onChange={(event) => setPhone(event.target.value)}
-            pattern={/^\+254[17]\d{8}$/.source}
-            placeholder="+254712345678"
+            placeholder="+254712345678 or 0712345678"
             required
             type="tel"
             value={phone}
@@ -183,9 +182,9 @@ export default function CustomerManager({
               <span>Phone number</span>
               <input
                 autoComplete="tel"
-                maxLength={13}
+                maxLength={16}
                 onChange={(event) => setEditPhone(event.target.value)}
-                pattern={/^\+254[17]\d{8}$/.source}
+                placeholder="+254712345678 or 0712345678"
                 required
                 type="tel"
                 value={editPhone}

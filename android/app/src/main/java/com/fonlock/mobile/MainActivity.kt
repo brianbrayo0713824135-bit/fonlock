@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -41,7 +42,10 @@ import javax.net.ssl.SSLException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.security.MessageDigest
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -81,6 +85,8 @@ class MainActivity : ComponentActivity() {
         customerSessionCookie = getPreferences(MODE_PRIVATE)
             .getString("customerSessionCookie", "")
             .orEmpty()
+        managementRestricted = getPreferences(MODE_PRIVATE)
+            .getBoolean("managementRestricted", false)
 
         setContent {
             MaterialTheme {
@@ -130,7 +136,11 @@ class MainActivity : ComponentActivity() {
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "FonLock management mode: reporting only. No lock, app suspension, or remote restriction commands are supported.",
+                            text = if (isDeviceOwner) {
+                                "FonLock management mode: Device Owner verified locally. Authorised, signed RESTRICT and RELEASE commands are supported."
+                            } else {
+                                "FonLock management mode: reporting only (not Device Owner). Device restrictions require supported Android Enterprise Device Owner provisioning."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Spacer(modifier = Modifier.height(24.dp))
@@ -387,7 +397,7 @@ class MainActivity : ComponentActivity() {
                         }
                         Spacer(modifier = Modifier.height(20.dp))
                         Text(
-                            text = "Activation requires a code issued for a customer-accepted agreement. This app is not an Android Enterprise provisioning wizard. FonLock does not lock or restrict this phone, and emergency access remains under Android's control. FonLock does not collect location, contacts, app usage, IMEI, or serial number.",
+                            text = "Activation requires a code issued for a customer-accepted agreement. Ordinary APK installation does not grant Device Owner privileges. Emergency calling remains available under Android. FonLock does not collect location, contacts, app usage, IMEI, or serial number.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
@@ -405,7 +415,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         val policyManager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        isDeviceOwner = policyManager.isDeviceOwnerApp(packageName)
+        val owner = policyManager.isDeviceOwnerApp(packageName)
+        isDeviceOwner = owner
+        if (!owner && managementRestricted) {
+            managementRestricted = false
+            getPreferences(MODE_PRIVATE).edit()
+                .putBoolean("managementRestricted", false)
+                .apply()
+        }
     }
 
     override fun onDestroy() {
@@ -422,17 +439,18 @@ class MainActivity : ComponentActivity() {
         isWorking = true
         statusMessage = ""
         executor.execute {
+            var connection: HttpURLConnection? = null
             try {
-                val connection = URL("$baseUrl/api/customer/auth/login").openConnection() as HttpURLConnection
+                connection = URL("$baseUrl/api/customer/auth/login").openConnection() as HttpURLConnection
                 connection.requestMethod = "POST"
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 15_000
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 30_000
                 connection.instanceFollowRedirects = false
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.setRequestProperty("Accept", "application/json")
                 connection.setRequestProperty("Origin", baseUrl)
-                connection.setRequestProperty("User-Agent", "FonLock-Android/0.1.0")
+                connection.setRequestProperty("User-Agent", userAgent())
                 val payload = JSONObject()
                     .put("email", customerEmail.trim())
                     .put("password", customerPassword)
@@ -440,8 +458,10 @@ class MainActivity : ComponentActivity() {
                 val status = connection.responseCode
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                val response = if (body.isBlank()) JSONObject() else JSONObject(body)
-                if (status !in 200..299) throw IOException(response.optString("error", "Sign-in failed."))
+                val response = parseJsonObject(body, status)
+                if (status !in 200..299) {
+                    throw IOException(response.optString("error", "Sign-in failed (HTTP $status)."))
+                }
                 val cookie = connection.headerFields
                     ?.entries
                     ?.flatMap { entry -> if (entry.key.equals("set-cookie", ignoreCase = true)) entry.value else emptyList() }
@@ -462,8 +482,10 @@ class MainActivity : ComponentActivity() {
                     loadCustomerAccount()
                 }
             } catch (failure: Exception) {
-                runOnUiThread { statusMessage = failure.message ?: "Sign-in failed." }
+                val friendly = friendlyNetworkError(failure)
+                runOnUiThread { statusMessage = friendly }
             } finally {
+                connection?.disconnect()
                 runOnUiThread { isWorking = false }
             }
         }
@@ -474,26 +496,31 @@ class MainActivity : ComponentActivity() {
         if (baseUrl == null || customerSessionCookie.isBlank()) return
         isWorking = true
         executor.execute {
+            var connection: HttpURLConnection? = null
             try {
-                val connection = URL("$baseUrl/api/customer/account").openConnection() as HttpURLConnection
+                connection = URL("$baseUrl/api/customer/account").openConnection() as HttpURLConnection
                 connection.requestMethod = "GET"
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 15_000
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 30_000
                 connection.setRequestProperty("Accept", "application/json")
                 connection.setRequestProperty("Cookie", customerSessionCookie)
-                connection.setRequestProperty("User-Agent", "FonLock-Android/0.1.0")
+                connection.setRequestProperty("User-Agent", userAgent())
                 val status = connection.responseCode
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                val response = if (body.isBlank()) JSONObject() else JSONObject(body)
-                if (status !in 200..299) throw IOException(response.optString("error", "Unable to load account."));
+                val response = parseJsonObject(body, status)
+                if (status !in 200..299) {
+                    throw IOException(response.optString("error", "Unable to load account (HTTP $status)."))
+                }
                 runOnUiThread {
                     customerAccountData = response
                     statusMessage = ""
                 }
             } catch (failure: Exception) {
-                runOnUiThread { statusMessage = failure.message ?: "Unable to load account." }
+                val friendly = friendlyNetworkError(failure)
+                runOnUiThread { statusMessage = friendly }
             } finally {
+                connection?.disconnect()
                 runOnUiThread { isWorking = false }
             }
         }
@@ -504,19 +531,20 @@ class MainActivity : ComponentActivity() {
         if (baseUrl == null) return
         isWorking = true
         executor.execute {
+            var connection: HttpURLConnection? = null
             try {
-                val connection = URL("$baseUrl/api/customer/auth/logout").openConnection() as HttpURLConnection
+                connection = URL("$baseUrl/api/customer/auth/logout").openConnection() as HttpURLConnection
                 connection.requestMethod = "POST"
-                connection.connectTimeout = 10_000
-                connection.readTimeout = 15_000
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 30_000
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.setRequestProperty("Origin", baseUrl)
                 connection.setRequestProperty("Cookie", customerSessionCookie)
-                connection.setRequestProperty("User-Agent", "FonLock-Android/0.1.0")
+                connection.setRequestProperty("User-Agent", userAgent())
                 connection.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
                 val status = connection.responseCode
-                if (status !in 200..299) throw IOException("Logout failed.")
+                if (status !in 200..299) throw IOException("Logout failed (HTTP $status).")
                 getPreferences(MODE_PRIVATE).edit()
                     .remove("customerSessionCookie")
                     .apply()
@@ -526,8 +554,10 @@ class MainActivity : ComponentActivity() {
                     statusMessage = "Signed out."
                 }
             } catch (failure: Exception) {
-                runOnUiThread { statusMessage = failure.message ?: "Logout failed." }
+                val friendly = friendlyNetworkError(failure)
+                runOnUiThread { statusMessage = friendly }
             } finally {
+                connection?.disconnect()
                 runOnUiThread { isWorking = false }
             }
         }
@@ -669,9 +699,14 @@ class MainActivity : ComponentActivity() {
                     accountData = account
                     statusMessage = ""
                 }
+                try {
+                    reconcileCommands(baseUrl, credential)
+                } catch (_: Exception) {
+                    // Command polling failure should not hide the loaded financing account.
+                }
             } catch (error: Exception) {
                 runOnUiThread {
-                    statusMessage = "Account could not be loaded: ${error.message ?: "Try again."}"
+                    statusMessage = "Account could not be loaded: ${friendlyNetworkError(error)}"
                 }
             } finally {
                 runOnUiThread { isWorking = false }
@@ -791,7 +826,7 @@ class MainActivity : ComponentActivity() {
             val id = command.optString("id")
             val type = command.optString("type")
             val nonce = command.optString("nonce")
-            val agreementId = command.optString("agreementId")
+            val agreementId = if (command.isNull("agreementId")) "" else command.optString("agreementId", "")
             val expiresAt = command.optString("expiresAt")
             val signature = command.optString("signature")
             val payload = listOf(id, type, nonce, agreementId, expiresAt).joinToString(".")
@@ -799,13 +834,12 @@ class MainActivity : ComponentActivity() {
                 .digest(credential.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
             val expectedSignature = hmacBase64Url(credentialHash, payload)
-            if (signature != expectedSignature) {
+            if (signature.isBlank() || signature != expectedSignature) {
                 postJson(
                     "$baseUrl/api/device/commands",
                     JSONObject()
                         .put("commandId", id)
-                        .put("outcome", "FAILED")
-                        .put("detail", "Signature verification failed"),
+                        .put("outcome", "FAILED: signature verification failed"),
                     credential,
                 )
                 continue
@@ -815,27 +849,47 @@ class MainActivity : ComponentActivity() {
             val deviceOwner = policyManager.isDeviceOwnerApp(packageName)
             val admin = ComponentName(this, FonLockAdminReceiver::class.java)
             val outcome = if (!deviceOwner) {
-                "FAILED"
+                "FAILED: app is not Device Owner"
             } else {
-                try {
-                    if (type == "RESTRICT") {
-                        policyManager.setLockTaskPackages(admin, arrayOf(packageName))
-                        runOnUiThread {
+                val failureRef = AtomicReference<Throwable?>(null)
+                val latch = CountDownLatch(1)
+                runOnUiThread {
+                    try {
+                        if (type == "RESTRICT") {
+                            policyManager.setLockTaskPackages(admin, arrayOf(packageName))
                             managementRestricted = true
+                            getPreferences(MODE_PRIVATE).edit()
+                                .putBoolean("managementRestricted", true)
+                                .apply()
                             statusMessage = "Authorised management restriction received. FonLock payment mode is active."
                             startLockTask()
-                        }
-                    } else if (type == "RELEASE") {
-                        runOnUiThread {
-                            stopLockTask()
+                        } else if (type == "RELEASE") {
+                            try {
+                                stopLockTask()
+                            } catch (_: IllegalArgumentException) {
+                                // Activity was not currently in lock task mode.
+                            }
                             managementRestricted = false
+                            getPreferences(MODE_PRIVATE).edit()
+                                .putBoolean("managementRestricted", false)
+                                .apply()
                             policyManager.setLockTaskPackages(admin, emptyArray())
                             statusMessage = "Authorised FonLock restriction has been released."
+                        } else {
+                            throw IllegalArgumentException("Unsupported command type: $type")
                         }
+                    } catch (error: Throwable) {
+                        failureRef.set(error)
+                    } finally {
+                        latch.countDown()
                     }
-                    "SUCCEEDED"
-                } catch (error: Exception) {
-                    "FAILED"
+                }
+                val completed = latch.await(10, TimeUnit.SECONDS)
+                val uiError = failureRef.get()
+                when {
+                    !completed -> "FAILED: timed out applying command"
+                    uiError != null -> "FAILED: ${(uiError.message ?: uiError.javaClass.simpleName).take(160)}"
+                    else -> "SUCCEEDED"
                 }
             }
             postJson(
@@ -918,6 +972,32 @@ class MainActivity : ComponentActivity() {
         return "https://$host"
     }
 
+    private fun userAgent(): String {
+        val version = try {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        } catch (_: Exception) {
+            null
+        } ?: "unknown"
+        return "FonLock-Android/$version"
+    }
+
+    private fun parseJsonObject(body: String, status: Int): JSONObject {
+        if (body.isBlank()) return JSONObject()
+        return try {
+            JSONObject(body)
+        } catch (_: JSONException) {
+            JSONObject().put("error", "FonLock returned an unexpected response (HTTP $status).")
+        }
+    }
+
+    private fun friendlyNetworkError(error: Exception): String = when (error) {
+        is UnknownHostException -> "FonLock server DNS/network lookup failed. Check internet connection."
+        is SocketTimeoutException -> "FonLock server timed out. Try again."
+        is SSLException -> "FonLock HTTPS certificate/TLS validation failed."
+        is java.io.FileNotFoundException -> "FonLock API endpoint was not found."
+        else -> error.message ?: "Unexpected network error."
+    }
+
     private fun postJson(
         endpoint: String,
         payload: JSONObject,
@@ -934,7 +1014,7 @@ class MainActivity : ComponentActivity() {
             connection!!.doOutput = true
             connection!!.setRequestProperty("Content-Type", "application/json")
             connection!!.setRequestProperty("Accept", "application/json")
-            connection!!.setRequestProperty("User-Agent", "FonLock-Android/0.1.1")
+            connection!!.setRequestProperty("User-Agent", userAgent())
             if (bearerToken != null) {
                 connection!!.setRequestProperty("Authorization", "Bearer $bearerToken")
             }
@@ -951,19 +1031,19 @@ class MainActivity : ComponentActivity() {
                 connection!!.errorStream
             }
             val responseBody = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            val response = if (responseBody.isBlank()) JSONObject() else JSONObject(responseBody)
+            val response = parseJsonObject(responseBody, status)
             if (status !in 200..299) {
                 throw IOException(response.optString("error", "Request failed with HTTP $status."))
             }
             return response
         } catch (error: UnknownHostException) {
-            throw IOException("FonLock server DNS/network lookup failed.", error)
+            throw IOException(friendlyNetworkError(error), error)
         } catch (error: SocketTimeoutException) {
-            throw IOException("FonLock server timed out.", error)
+            throw IOException(friendlyNetworkError(error), error)
         } catch (error: SSLException) {
-            throw IOException("FonLock HTTPS certificate/TLS validation failed.", error)
+            throw IOException(friendlyNetworkError(error), error)
         } catch (error: java.io.FileNotFoundException) {
-            throw IOException("FonLock API endpoint was not found.", error)
+            throw IOException(friendlyNetworkError(error), error)
         } finally {
             connection?.disconnect()
         }
@@ -978,7 +1058,7 @@ class MainActivity : ComponentActivity() {
             connection!!.readTimeout = 30_000
             connection!!.instanceFollowRedirects = false
             connection!!.setRequestProperty("Accept", "application/json")
-            connection!!.setRequestProperty("User-Agent", "FonLock-Android/0.1.1")
+            connection!!.setRequestProperty("User-Agent", userAgent())
             connection!!.setRequestProperty("Authorization", "Bearer $bearerToken")
             val status = connection!!.responseCode
             val stream = if (status in 200..299) {
@@ -987,17 +1067,19 @@ class MainActivity : ComponentActivity() {
                 connection!!.errorStream
             }
             val responseBody = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            val response = if (responseBody.isBlank()) JSONObject() else JSONObject(responseBody)
+            val response = parseJsonObject(responseBody, status)
             if (status !in 200..299) {
                 throw IOException(response.optString("error", "Request failed with HTTP $status."))
             }
             return response
         } catch (error: UnknownHostException) {
-            throw IOException("FonLock server DNS/network lookup failed.", error)
+            throw IOException(friendlyNetworkError(error), error)
         } catch (error: SocketTimeoutException) {
-            throw IOException("FonLock server timed out.", error)
+            throw IOException(friendlyNetworkError(error), error)
         } catch (error: SSLException) {
-            throw IOException("FonLock HTTPS certificate/TLS validation failed.", error)
+            throw IOException(friendlyNetworkError(error), error)
+        } catch (error: java.io.FileNotFoundException) {
+            throw IOException(friendlyNetworkError(error), error)
         } finally {
             connection?.disconnect()
         }

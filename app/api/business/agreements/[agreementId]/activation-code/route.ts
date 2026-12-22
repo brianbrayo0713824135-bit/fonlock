@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import { hasTrustedOrigin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { mapPrismaError } from "@/lib/prisma-errors";
 import { getTenantActor } from "@/lib/tenant-api";
 import { readBoundedJson } from "@/lib/request-body";
 
@@ -70,7 +71,9 @@ export async function POST(
   const expiresAt = new Date(now.getTime() + ACTIVATION_CODE_TTL_MS);
   const activationCodeId = randomUUID();
 
-  const created = await prisma.$transaction(async (transaction) => {
+  let created: "created" | "released" | false;
+  try {
+    created = await prisma.$transaction(async (transaction) => {
     await transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       SELECT "id"
       FROM "FinancingAgreement"
@@ -126,7 +129,14 @@ export async function POST(
       },
     });
     return "created" as const;
-  });
+    });
+  } catch (error) {
+    const mapped = mapPrismaError(error);
+    if (mapped) {
+      return errorResponse(mapped.message, mapped.status);
+    }
+    throw error;
+  }
 
   if (created === "released") {
     return errorResponse("A released device cannot be activated.", 409);
@@ -163,28 +173,36 @@ export async function GET(
     return errorResponse("Agreement ID is invalid.", 400);
   }
   const now = new Date();
-  const codes = await prisma.activationCode.findMany({
-    where: { businessId: access.actor.businessId, agreementId },
-    orderBy: { createdAt: "desc" },
-    take: 50,
-    select: { id: true, expiresAt: true, usedAt: true, revokedAt: true, attempts: true, createdAt: true },
-  });
-  return NextResponse.json({
-    codes: codes.map((code) => ({
-      id: code.id,
-      status: code.usedAt
-        ? "USED"
-        : code.revokedAt
-          ? "REVOKED"
-          : code.expiresAt <= now
-            ? "EXPIRED"
-            : "ACTIVE",
-      expiresAt: code.expiresAt.toISOString(),
-      usedAt: code.usedAt?.toISOString() ?? null,
-      attempts: code.attempts,
-      createdAt: code.createdAt.toISOString(),
-    })),
-  }, { headers: { "Cache-Control": "no-store" } });
+  try {
+    const codes = await prisma.activationCode.findMany({
+      where: { businessId: access.actor.businessId, agreementId },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+      select: { id: true, expiresAt: true, usedAt: true, revokedAt: true, attempts: true, createdAt: true },
+    });
+    return NextResponse.json({
+      codes: codes.map((code) => ({
+        id: code.id,
+        status: code.usedAt
+          ? "USED"
+          : code.revokedAt
+            ? "REVOKED"
+            : code.expiresAt <= now
+              ? "EXPIRED"
+              : "ACTIVE",
+        expiresAt: code.expiresAt.toISOString(),
+        usedAt: code.usedAt?.toISOString() ?? null,
+        attempts: code.attempts,
+        createdAt: code.createdAt.toISOString(),
+      })),
+    }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    const mapped = mapPrismaError(error);
+    if (mapped) {
+      return errorResponse(mapped.message, mapped.status);
+    }
+    throw error;
+  }
 }
 
 export async function DELETE(
@@ -206,26 +224,34 @@ export async function DELETE(
     return errorResponse("Agreement ID is invalid.", 400);
   }
   const now = new Date();
-  const revoked = await prisma.activationCode.updateMany({
-    where: {
-      businessId: access.actor.businessId,
-      agreementId,
-      usedAt: null,
-      revokedAt: null,
-      expiresAt: { gt: now },
-    },
-    data: { expiresAt: now, revokedAt: now },
-  });
-  if (revoked.count > 0) {
-    await prisma.auditLog.create({
-      data: {
+  try {
+    const revoked = await prisma.activationCode.updateMany({
+      where: {
         businessId: access.actor.businessId,
-        actorId: access.actor.userId,
-        action: "DEVICE_ACTIVATION_CODES_REVOKED",
-        targetType: "FINANCING_AGREEMENT",
-        targetId: agreementId,
+        agreementId,
+        usedAt: null,
+        revokedAt: null,
+        expiresAt: { gt: now },
       },
+      data: { expiresAt: now, revokedAt: now },
     });
+    if (revoked.count > 0) {
+      await prisma.auditLog.create({
+        data: {
+          businessId: access.actor.businessId,
+          actorId: access.actor.userId,
+          action: "DEVICE_ACTIVATION_CODES_REVOKED",
+          targetType: "FINANCING_AGREEMENT",
+          targetId: agreementId,
+        },
+      });
+    }
+    return NextResponse.json({ revoked: revoked.count }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    const mapped = mapPrismaError(error);
+    if (mapped) {
+      return errorResponse(mapped.message, mapped.status);
+    }
+    throw error;
   }
-  return NextResponse.json({ revoked: revoked.count }, { headers: { "Cache-Control": "no-store" } });
 }

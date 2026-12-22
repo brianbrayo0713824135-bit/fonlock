@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { hasTrustedOrigin } from "@/lib/auth";
 import { getTenantActor } from "@/lib/tenant-api";
 import { prisma } from "@/lib/prisma";
+import { mapPrismaError } from "@/lib/prisma-errors";
 import { readBoundedJson } from "@/lib/request-body";
 
 export const runtime = "nodejs";
@@ -41,6 +42,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       manufacturer: true,
       model: true,
       serialNumber: true,
+      imei: true,
       androidVersion: true,
       status: true,
       lastConnectedAt: true,
@@ -101,17 +103,48 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     model?: unknown;
     androidVersion?: unknown;
     serialNumber?: unknown;
+    imei?: unknown;
   };
   if (
     typeof input.customerId !== "string" ||
-    typeof input.manufacturer !== "string" ||
-    typeof input.model !== "string" ||
-    (input.androidVersion !== undefined &&
-      typeof input.androidVersion !== "string") ||
-    (input.serialNumber !== undefined &&
-      typeof input.serialNumber !== "string")
+    !UUID_PATTERN.test(input.customerId)
   ) {
-    return errorResponse("Device fields are invalid.", 400);
+    return errorResponse("Select a valid customer.", 400);
+  }
+  if (
+    typeof input.manufacturer !== "string" ||
+    input.manufacturer.trim().length < 1 ||
+    input.manufacturer.trim().length > 80
+  ) {
+    return errorResponse("Manufacturer is required (up to 80 characters).", 400);
+  }
+  if (
+    typeof input.model !== "string" ||
+    input.model.trim().length < 1 ||
+    input.model.trim().length > 120
+  ) {
+    return errorResponse("Model is required (up to 120 characters).", 400);
+  }
+  if (
+    input.androidVersion !== undefined &&
+    input.androidVersion !== null &&
+    typeof input.androidVersion !== "string"
+  ) {
+    return errorResponse("Android version must be text.", 400);
+  }
+  if (
+    input.serialNumber !== undefined &&
+    input.serialNumber !== null &&
+    typeof input.serialNumber !== "string"
+  ) {
+    return errorResponse("Serial number must be text.", 400);
+  }
+  if (
+    input.imei !== undefined &&
+    input.imei !== null &&
+    typeof input.imei !== "string"
+  ) {
+    return errorResponse("IMEI must be text.", 400);
   }
 
   const customerId = input.customerId;
@@ -119,68 +152,93 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const model = input.model.trim();
   const androidVersion =
     typeof input.androidVersion === "string"
-      ? input.androidVersion.trim()
+      ? input.androidVersion.trim() || null
       : null;
   const serialNumber =
     typeof input.serialNumber === "string"
       ? input.serialNumber.trim() || null
       : null;
-  if (
-    !UUID_PATTERN.test(customerId) ||
-    manufacturer.length < 1 ||
-    manufacturer.length > 80 ||
-    model.length < 1 ||
-    model.length > 120 ||
-    (androidVersion !== null && androidVersion.length > 32) ||
-    (serialNumber !== null && serialNumber.length > 128)
-  ) {
-    return errorResponse("Device fields are invalid.", 400);
+  const imei =
+    typeof input.imei === "string"
+      ? input.imei.trim().replace(/\s+/g, "") || null
+      : null;
+  if (androidVersion !== null && androidVersion.length > 32) {
+    return errorResponse("Android version must be 32 characters or fewer.", 400);
+  }
+  if (serialNumber !== null && serialNumber.length > 128) {
+    return errorResponse("Serial number must be 128 characters or fewer.", 400);
+  }
+  if (imei !== null && !/^\d{14,17}$/.test(imei)) {
+    return errorResponse("IMEI must be 14 to 17 digits.", 400);
   }
 
-  const customer = await prisma.customer.findFirst({
-    where: { id: customerId, businessId: access.actor.businessId },
-    select: { id: true },
-  });
-  if (!customer) {
-    return errorResponse("Customer not found.", 404);
+  try {
+    const customer = await prisma.customer.findFirst({
+      where: { id: customerId, businessId: access.actor.businessId },
+      select: { id: true },
+    });
+    if (!customer) {
+      return errorResponse("Customer not found.", 404);
+    }
+
+    if (serialNumber !== null) {
+      const existingSerial = await prisma.device.findFirst({
+        where: { businessId: access.actor.businessId, serialNumber },
+        select: { id: true },
+      });
+      if (existingSerial) {
+        return errorResponse("A device with this serial number is already registered.", 409);
+      }
+    }
+
+    const device = await prisma.$transaction(async (transaction) => {
+      const created = await transaction.device.create({
+        data: {
+          businessId: access.actor.businessId,
+          customerId: customer.id,
+          manufacturer,
+          model,
+          androidVersion,
+          serialNumber,
+          imei,
+          status: "REGISTERED",
+        },
+        select: {
+          id: true,
+          customerId: true,
+          manufacturer: true,
+          model: true,
+          serialNumber: true,
+          imei: true,
+          androidVersion: true,
+          status: true,
+          createdAt: true,
+        },
+      });
+      await transaction.auditLog.create({
+        data: {
+          businessId: access.actor.businessId,
+          actorId: access.actor.userId,
+          action: "DEVICE_REGISTERED",
+          targetType: "DEVICE",
+          targetId: created.id,
+        },
+      });
+      return created;
+    });
+
+    return NextResponse.json(device, {
+      status: 201,
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch (error) {
+    const mapped = mapPrismaError(
+      error,
+      "A device with this serial number is already registered.",
+    );
+    if (mapped) {
+      return errorResponse(mapped.message, mapped.status);
+    }
+    throw error;
   }
-
-  const device = await prisma.$transaction(async (transaction) => {
-    const created = await transaction.device.create({
-      data: {
-        businessId: access.actor.businessId,
-        customerId: customer.id,
-        manufacturer,
-        model,
-        androidVersion,
-        serialNumber,
-        status: "REGISTERED",
-      },
-      select: {
-        id: true,
-        customerId: true,
-        manufacturer: true,
-        model: true,
-        serialNumber: true,
-        androidVersion: true,
-        status: true,
-        createdAt: true,
-      },
-    });
-    await transaction.auditLog.create({
-      data: {
-        businessId: access.actor.businessId,
-        actorId: access.actor.userId,
-        action: "DEVICE_REGISTERED",
-        targetType: "DEVICE",
-        targetId: created.id,
-      },
-    });
-    return created;
-  });
-
-  return NextResponse.json(device, {
-    status: 201,
-    headers: { "Cache-Control": "no-store" },
-  });
 }
