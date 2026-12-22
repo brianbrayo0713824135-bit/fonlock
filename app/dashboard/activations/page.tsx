@@ -16,8 +16,7 @@ export default async function ActivationsPage() {
     prisma.financingAgreement.findMany({
       where: {
         businessId: context.businessId,
-        status: "ACTIVE",
-        customerAcceptedAt: { not: null },
+        status: { in: ["DRAFT", "ACTIVE"] },
       },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 100,
@@ -25,12 +24,16 @@ export default async function ActivationsPage() {
         id: true,
         agreementNumber: true,
         status: true,
+        customerAcceptedAt: true,
         customer: { select: { fullName: true, reference: true } },
         device: { select: { manufacturer: true, model: true } },
       },
     }),
   ]);
-  const agreements: ActivationAgreement[] = records;
+  const agreements: ActivationAgreement[] = records.map((record) => ({
+    ...record,
+    customerAcceptedAt: record.customerAcceptedAt?.toISOString() ?? null,
+  }));
 
   return (
     <main className="dashboard-shell">

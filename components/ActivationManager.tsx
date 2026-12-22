@@ -6,6 +6,7 @@ export type ActivationAgreement = {
   id: string;
   agreementNumber: string;
   status: string;
+  customerAcceptedAt: string | null;
   customer: { fullName: string; reference: string };
   device: { manufacturer: string; model: string };
 };
@@ -29,8 +30,15 @@ export default function ActivationManager({
   const [codes, setCodes] = useState<ActivationCode[]>([]);
   const [newCode, setNewCode] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
+  const [acceptanceUrl, setAcceptanceUrl] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  const selectedAgreement = agreements.find((agreement) => agreement.id === agreementId) ?? null;
+  const isReadyForCode =
+    selectedAgreement !== null &&
+    selectedAgreement.status === "ACTIVE" &&
+    selectedAgreement.customerAcceptedAt !== null;
 
   async function loadHistory(id: string) {
     if (!id) {
@@ -75,6 +83,28 @@ export default function ActivationManager({
     }
   }
 
+  async function createAcceptanceLink() {
+    setBusy(true);
+    setError("");
+    setAcceptanceUrl("");
+    try {
+      const response = await fetch(`/api/business/agreements/${agreementId}/invitation`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      const body = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (!response.ok || !body.url) {
+        throw new Error(body.error ?? `Acceptance link could not be created (HTTP ${response.status}).`);
+      }
+      setAcceptanceUrl(body.url);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Acceptance link could not be created.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function revoke() {
     setBusy(true);
     setError("");
@@ -105,24 +135,61 @@ export default function ActivationManager({
           <>
             <label className="form-field">
               <span>Customer and agreement</span>
-              <select value={agreementId} onChange={(event) => setAgreementId(event.target.value)}>
+              <select
+                value={agreementId}
+                onChange={(event) => {
+                  setAgreementId(event.target.value);
+                  setNewCode("");
+                  setAcceptanceUrl("");
+                  setError("");
+                }}
+              >
                 {agreements.map((agreement) => (
                   <option key={agreement.id} value={agreement.id}>
-                    {agreement.customer.fullName} — {agreement.agreementNumber}
+                    {agreement.customer.fullName} — {agreement.agreementNumber} ({agreement.status === "ACTIVE" && agreement.customerAcceptedAt ? "Ready" : agreement.status})
                   </option>
                 ))}
               </select>
             </label>
             <p className="empty-note">
-              {agreements.find((agreement) => agreement.id === agreementId)?.device.manufacturer}{" "}
-              {agreements.find((agreement) => agreement.id === agreementId)?.device.model}
+              {selectedAgreement?.device.manufacturer}{" "}
+              {selectedAgreement?.device.model}
             </p>
-            <button className="button-primary" type="button" disabled={busy} onClick={() => void generate()}>
-              {busy ? "Working…" : "Generate one-time code"}
-            </button>
-            <button className="button-secondary" type="button" disabled={busy} onClick={() => void revoke()}>
-              Revoke active codes
-            </button>
+            {isReadyForCode ? (
+              <>
+                <button className="button-primary" type="button" disabled={busy} onClick={() => void generate()}>
+                  {busy ? "Working…" : "Generate one-time code"}
+                </button>
+                <button className="button-secondary" type="button" disabled={busy} onClick={() => void revoke()}>
+                  Revoke active codes
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="empty-note">
+                  This agreement is currently <strong>{selectedAgreement?.status}</strong> and needs customer acceptance before generating an activation code.
+                </p>
+                <button className="button-primary" type="button" disabled={busy} onClick={() => void createAcceptanceLink()}>
+                  {busy ? "Working…" : "Generate customer acceptance link"}
+                </button>
+                {acceptanceUrl ? (
+                  <div className="activation-code-result">
+                    <label className="form-field">
+                      <span>Customer acceptance link</span>
+                      <input readOnly value={acceptanceUrl} />
+                    </label>
+                    <button
+                      className="button-secondary"
+                      type="button"
+                      onClick={() => void navigator.clipboard.writeText(acceptanceUrl)}
+                    >
+                      Copy link
+                    </button>
+                    <small>Open or share this link with the customer to accept the agreement, then refresh this page to generate the activation code.</small>
+                  </div>
+                ) : null}
+              </>
+            )}
             {newCode ? (
               <div className="activation-code-result">
                 <label className="form-field">
