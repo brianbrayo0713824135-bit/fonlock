@@ -17,6 +17,8 @@ FonLock is being bootstrapped as a responsible device-financing management platf
 5. Apply migrations to the development database with `npm run db:migrate`.
 6. Start the website with `npm run dev`.
 
+The production build command also generates the Prisma client before running Next.js, including on Vercel where dependency caching can otherwise leave the client out of date.
+
 The public page is available at `http://localhost:3000`.
 
 To provision the first super administrator, set `BOOTSTRAP_SUPER_ADMIN_EMAIL` and `BOOTSTRAP_SUPER_ADMIN_PASSWORD` in the process environment and run `npm run db:bootstrap-super-admin`. The command refuses to create a second super administrator; it does not expose a public privilege-escalation route.
