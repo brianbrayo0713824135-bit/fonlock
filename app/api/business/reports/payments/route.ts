@@ -17,7 +17,7 @@ function errorResponse(message: string, status: number): NextResponse {
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const access = await getTenantActor(request);
+  const access = await getTenantActor(request, "reports.export");
   if (!access.ok) {
     return errorResponse(
       access.status === 401 ? "Authentication required." : "Forbidden.",

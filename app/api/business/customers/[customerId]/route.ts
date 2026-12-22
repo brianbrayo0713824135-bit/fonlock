@@ -24,7 +24,7 @@ export async function PUT(
   request: NextRequest,
   routeContext: RouteContext,
 ): Promise<NextResponse> {
-  const access = await getTenantActor(request);
+  const access = await getTenantActor(request, "customers.write");
   if (!access.ok) {
     return errorResponse(
       access.status === 401 ? "Authentication required." : "Forbidden.",

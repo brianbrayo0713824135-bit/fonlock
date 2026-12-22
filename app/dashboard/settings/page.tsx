@@ -1,4 +1,4 @@
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import LogoutButton from "@/components/LogoutButton";
 import BusinessSettingsForm from "@/components/BusinessSettingsForm";
 import { requireBusinessPageContext } from "@/lib/page-auth";
@@ -7,10 +7,7 @@ import { prisma } from "@/lib/prisma";
 export const runtime = "nodejs";
 
 export default async function BusinessSettingsPage() {
-  const context = await requireBusinessPageContext();
-  if (context.role !== "BUSINESS_ADMIN") {
-    redirect("/dashboard");
-  }
+  const context = await requireBusinessPageContext("business.settings");
 
   const business = await prisma.business.findUnique({
     where: { id: context.businessId },

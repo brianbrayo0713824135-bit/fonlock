@@ -38,10 +38,14 @@ export default function AgreementManager({
   customers,
   devices,
   agreements,
+  canManageAgreements,
+  canManageDevices,
 }: {
   customers: CustomerOption[];
   devices: AgreementDeviceOption[];
   agreements: AgreementRow[];
+  canManageAgreements: boolean;
+  canManageDevices: boolean;
 }) {
   const router = useRouter();
   const [customerId, setCustomerId] = useState(customers[0]?.id ?? "");
@@ -224,7 +228,8 @@ export default function AgreementManager({
 
   return (
     <div className="manager-layout">
-      <form className="manager-form" onSubmit={submit}>
+      {canManageAgreements ? (
+        <form className="manager-form" onSubmit={submit}>
         <h2>Create draft agreement</h2>
         {customers.length === 0 || devices.length === 0 ? (
           <p className="empty-note">
@@ -381,7 +386,8 @@ export default function AgreementManager({
         >
           {submitting ? "Saving..." : "Create draft"}
         </button>
-      </form>
+        </form>
+      ) : null}
 
       <section className="records-panel" aria-labelledby="agreement-list-title">
         <h2 id="agreement-list-title">Agreements</h2>
@@ -406,7 +412,7 @@ export default function AgreementManager({
                     </td>
                     <td>{agreement.status}</td>
                     <td>
-                      {agreement.status === "DRAFT" ? (
+                      {agreement.status === "DRAFT" && canManageAgreements ? (
                         <div className="agreement-invitation-controls">
                           <button
                             className="button-secondary"
@@ -440,7 +446,7 @@ export default function AgreementManager({
                       ) : agreement.status === "ACTIVE" && agreement.customerAcceptedAt ? (
                         <div className="agreement-invitation-controls">
                           <small>Accepted {new Date(agreement.customerAcceptedAt).toLocaleString("en-KE")}</small>
-                          <button
+                          {canManageAgreements ? <button
                             className="button-secondary"
                             disabled={creatingInvitationId !== null}
                             onClick={() => void createInvitation(agreement.id)}
@@ -451,8 +457,8 @@ export default function AgreementManager({
                               : invitationLinks[agreement.id]
                                 ? "Create new portal link"
                                 : "Share customer portal"}
-                          </button>
-                          {invitationLinks[agreement.id] ? (
+                          </button> : null}
+                          {canManageAgreements && invitationLinks[agreement.id] ? (
                             <>
                               <input
                                 aria-label={`Customer portal link for ${agreement.agreementNumber}`}
@@ -463,12 +469,12 @@ export default function AgreementManager({
                               <small>Anyone with this link can view and request payments for 7 days. Share it privately.</small>
                             </>
                           ) : null}
-                          {invitationErrors[agreement.id] ? (
+                          {canManageAgreements && invitationErrors[agreement.id] ? (
                             <small className="form-error" role="alert">
                               {invitationErrors[agreement.id]}
                             </small>
                           ) : null}
-                          <button
+                          {canManageDevices ? <button
                             className="button-secondary"
                             disabled={creatingActivationCodeId !== null}
                             onClick={() => void createActivationCode(agreement.id)}
@@ -479,8 +485,8 @@ export default function AgreementManager({
                               : activationCodes[agreement.id]
                                 ? "Generate new code"
                                 : "Generate device code"}
-                          </button>
-                          {activationCodes[agreement.id] ? (
+                          </button> : null}
+                          {canManageDevices && activationCodes[agreement.id] ? (
                             <>
                               <input
                                 aria-label={`Device activation code for ${agreement.agreementNumber}`}
@@ -493,7 +499,7 @@ export default function AgreementManager({
                               </small>
                             </>
                           ) : null}
-                          {activationErrors[agreement.id] ? (
+                          {canManageDevices && activationErrors[agreement.id] ? (
                             <small className="form-error" role="alert">
                               {activationErrors[agreement.id]}
                             </small>

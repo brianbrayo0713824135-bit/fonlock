@@ -7,6 +7,7 @@ import {
   getAuthContextFromAccessToken,
 } from "@/lib/auth";
 import { formatKesCents, parseKesAmount } from "@/lib/finance";
+import { hasBusinessPermission } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
@@ -188,7 +189,43 @@ export default async function DashboardPage() {
     redirect("/login");
   }
 
+  if (
+    !hasBusinessPermission(
+      context.role,
+      context.permissions,
+      "dashboard.view",
+    )
+  ) {
+    return (
+      <main className="dashboard-shell">
+        <header className="dashboard-header">
+          <a className="brand" href="/">
+            <span className="brand-mark" aria-hidden="true">F</span>
+            <span>FonLock</span>
+          </a>
+          <LogoutButton />
+        </header>
+        <section className="dashboard-content">
+          <h1 className="dashboard-title">Dashboard access is restricted</h1>
+          <p className="dashboard-subtitle">
+            Ask your business administrator to grant dashboard access.
+          </p>
+        </section>
+      </main>
+    );
+  }
+
   const businessId = context.businessId;
+  const canReadAgreements = hasBusinessPermission(
+    context.role,
+    context.permissions,
+    "agreements.read",
+  );
+  const canReadPayments = hasBusinessPermission(
+    context.role,
+    context.permissions,
+    "payments.read",
+  );
   const now = new Date();
   const { start: todayStart, end: tomorrowStart } = nairobiDayBounds(now);
   const nextWeek = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
@@ -277,7 +314,7 @@ export default async function DashboardPage() {
         },
         _sum: { amount: true },
       }),
-      prisma.instalment.findMany({
+      canReadAgreements ? prisma.instalment.findMany({
         where: {
           businessId,
           status: { in: ["SCHEDULED", "PARTIALLY_PAID"] },
@@ -301,8 +338,8 @@ export default async function DashboardPage() {
             },
           },
         },
-      }),
-      prisma.payment.findMany({
+      }) : Promise.resolve([]),
+      canReadPayments ? prisma.payment.findMany({
         where: { businessId },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: 10,
@@ -320,7 +357,7 @@ export default async function DashboardPage() {
             },
           },
         },
-      }),
+      }) : Promise.resolve([]),
     ]);
   const deviceCounts = new Map(
     deviceGroups.map((group) => [group.status, group._count._all]),
@@ -386,35 +423,51 @@ export default async function DashboardPage() {
           <MetricCard label="Payments pending" value={paymentCounts.get("PENDING")?.count ?? 0} detail="Not yet confirmed" />
         </div>
         <div className="dashboard-link-grid">
-          <a className="dashboard-link-card" href="/dashboard/customers">
-            <span><strong>Customers</strong><small>Customer records and agreement history</small></span>
-            <span aria-hidden="true">→</span>
-          </a>
-          <a className="dashboard-link-card" href="/dashboard/devices">
-            <span><strong>Devices</strong><small>Assigned devices and enrolment status</small></span>
-            <span aria-hidden="true">→</span>
-          </a>
-          <a className="dashboard-link-card" href="/dashboard/agreements">
-            <span><strong>Financing agreements</strong><small>Schedules and agreement status</small></span>
-            <span aria-hidden="true">→</span>
-          </a>
-          <a className="dashboard-link-card" href="/dashboard/payments">
-            <span><strong>Payments</strong><small>Provider receipts and reconciliation status</small></span>
-            <span aria-hidden="true">→</span>
-          </a>
-          <a className="dashboard-link-card" href="/dashboard/reports">
-            <span><strong>Reports</strong><small>Export a date-bounded payment ledger</small></span>
-            <span aria-hidden="true">→</span>
-          </a>
-          {context.role === "BUSINESS_ADMIN" ? (
+          {hasBusinessPermission(context.role, context.permissions, "customers.read") ? (
+            <a className="dashboard-link-card" href="/dashboard/customers">
+              <span><strong>Customers</strong><small>Customer records and agreement history</small></span>
+              <span aria-hidden="true">→</span>
+            </a>
+          ) : null}
+          {hasBusinessPermission(context.role, context.permissions, "devices.read") ? (
+            <a className="dashboard-link-card" href="/dashboard/devices">
+              <span><strong>Devices</strong><small>Assigned devices and enrolment status</small></span>
+              <span aria-hidden="true">→</span>
+            </a>
+          ) : null}
+          {hasBusinessPermission(context.role, context.permissions, "agreements.read") ? (
+            <a className="dashboard-link-card" href="/dashboard/agreements">
+              <span><strong>Financing agreements</strong><small>Schedules and agreement status</small></span>
+              <span aria-hidden="true">→</span>
+            </a>
+          ) : null}
+          {hasBusinessPermission(context.role, context.permissions, "payments.read") ? (
+            <a className="dashboard-link-card" href="/dashboard/payments">
+              <span><strong>Payments</strong><small>Provider receipts and reconciliation status</small></span>
+              <span aria-hidden="true">→</span>
+            </a>
+          ) : null}
+          {hasBusinessPermission(context.role, context.permissions, "reports.export") ? (
+            <a className="dashboard-link-card" href="/dashboard/reports">
+              <span><strong>Reports</strong><small>Export a date-bounded payment ledger</small></span>
+              <span aria-hidden="true">→</span>
+            </a>
+          ) : null}
+          {hasBusinessPermission(context.role, context.permissions, "business.settings") ? (
             <a className="dashboard-link-card" href="/dashboard/settings">
               <span><strong>Business settings</strong><small>Update organization contact details</small></span>
               <span aria-hidden="true">→</span>
             </a>
           ) : null}
+          {context.role === "BUSINESS_ADMIN" ? (
+            <a className="dashboard-link-card" href="/dashboard/staff">
+              <span><strong>Staff and permissions</strong><small>Manage employees and account access</small></span>
+              <span aria-hidden="true">→</span>
+            </a>
+          ) : null}
         </div>
         <div className="dashboard-link-grid">
-          <section className="records-panel">
+          {canReadAgreements ? <section className="records-panel">
             <h2>Upcoming instalments</h2>
             {upcoming.length === 0 ? (
               <p className="empty-state">No scheduled instalments are due in the next seven days.</p>
@@ -434,8 +487,8 @@ export default async function DashboardPage() {
                 </table>
               </div>
             )}
-          </section>
-          <section className="records-panel">
+          </section> : null}
+          {canReadPayments ? <section className="records-panel">
             <h2>Recent payments</h2>
             {recentPayments.length === 0 ? (
               <p className="empty-state">No payments have been recorded.</p>
@@ -456,7 +509,7 @@ export default async function DashboardPage() {
                 </table>
               </div>
             )}
-          </section>
+          </section> : null}
         </div>
       </section>
     </main>

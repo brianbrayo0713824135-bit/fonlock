@@ -514,10 +514,27 @@ h1 span { color: var(--blue); }
 .manager-form h2, .records-panel h2 { margin: 0 0 4px; color: var(--navy); font: 700 16px "Segoe UI", Arial, sans-serif; }
 .records-panel { min-width: 0; }
 .records-panel > .table-wrap { margin-top: 15px; }
+.staff-permissions { display: grid; gap: 9px; margin: 0; padding: 13px; border: 1px solid var(--line); border-radius: 9px; }
+.staff-permissions legend { padding: 0 5px; color: var(--navy); font-size: 12px; font-weight: 700; }
+.staff-permission, .staff-active-toggle { display: flex; align-items: flex-start; gap: 9px; color: var(--ink); font-size: 12px; line-height: 1.45; }
+.staff-permission input, .staff-active-toggle input { margin: 2px 0 0; accent-color: var(--blue); }
+.staff-list { display: grid; gap: 15px; margin-top: 15px; }
+.staff-editor { display: grid; gap: 14px; padding: 17px; border: 1px solid var(--line); border-radius: 10px; }
+.staff-editor-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.staff-editor-heading h3 { margin: 0; color: var(--navy); font-size: 13px; }
+.staff-editor-heading p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+.staff-editor-heading > span { padding: 5px 8px; border-radius: 20px; font-size: 10px; font-weight: 700; }
+.staff-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.staff-fields .form-field:last-child { grid-column: 1 / -1; }
 .empty-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .empty-note a { color: var(--blue); font-weight: 700; }
 
 @media (max-width: 900px) {
   .manager-layout { grid-template-columns: 1fr; }
   .customer-edit-form { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 560px) {
+  .staff-fields { grid-template-columns: 1fr; }
+  .staff-fields .form-field:last-child { grid-column: auto; }
 }

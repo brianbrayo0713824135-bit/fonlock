@@ -15,15 +15,12 @@ function errorResponse(message: string, status: number): NextResponse {
 }
 
 export async function PUT(request: NextRequest): Promise<NextResponse> {
-  const access = await getTenantActor(request);
+  const access = await getTenantActor(request, "business.settings");
   if (!access.ok) {
     return errorResponse(
       access.status === 401 ? "Authentication required." : "Forbidden.",
       access.status,
     );
-  }
-  if (access.actor.role !== "BUSINESS_ADMIN") {
-    return errorResponse("Business administrator access is required.", 403);
   }
   if (!hasTrustedOrigin(request)) {
     return errorResponse("Request origin is not allowed.", 403);

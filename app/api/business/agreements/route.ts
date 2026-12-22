@@ -44,7 +44,7 @@ function parseStartDate(value: unknown): Date | null {
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
-  const access = await getTenantActor(request);
+  const access = await getTenantActor(request, "agreements.read");
   if (!access.ok) {
     return errorResponse(
       access.status === 401 ? "Authentication required." : "Forbidden.",
@@ -95,7 +95,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const access = await getTenantActor(request);
+  const access = await getTenantActor(request, "agreements.write");
   if (!access.ok) {
     return errorResponse(
       access.status === 401 ? "Authentication required." : "Forbidden.",

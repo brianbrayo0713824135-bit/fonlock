@@ -12,7 +12,7 @@ type ReceiptPageProps = {
 export default async function PaymentReceiptPage({
   params,
 }: ReceiptPageProps) {
-  const context = await requireBusinessPageContext();
+  const context = await requireBusinessPageContext("payments.read");
   const { paymentId } = await params;
   const payment = await prisma.payment.findFirst({
     where: { id: paymentId, businessId: context.businessId },

@@ -28,7 +28,7 @@ export async function POST(
   request: NextRequest,
   routeContext: RouteContext,
 ): Promise<NextResponse> {
-  const access = await getTenantActor(request);
+  const access = await getTenantActor(request, "agreements.write");
   if (!access.ok) {
     return errorResponse(
       access.status === 401 ? "Authentication required." : "Forbidden.",

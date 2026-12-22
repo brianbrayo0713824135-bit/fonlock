@@ -14,8 +14,10 @@ export type CustomerRow = {
 
 export default function CustomerManager({
   customers,
+  canManage,
 }: {
   customers: CustomerRow[];
+  canManage: boolean;
 }) {
   const router = useRouter();
   const [fullName, setFullName] = useState("");
@@ -103,7 +105,8 @@ export default function CustomerManager({
 
   return (
     <div className="manager-layout">
-      <form className="manager-form" onSubmit={submit}>
+      {canManage ? (
+        <form className="manager-form" onSubmit={submit}>
         <h2>Add customer</h2>
         <label className="form-field">
           <span>Full name</span>
@@ -142,11 +145,12 @@ export default function CustomerManager({
         <button className="button-primary form-submit" disabled={submitting}>
           {submitting ? "Saving..." : "Create customer"}
         </button>
-      </form>
+        </form>
+      ) : null}
 
       <section className="records-panel" aria-labelledby="customer-list-title">
         <h2 id="customer-list-title">Customers</h2>
-        {editingCustomer ? (
+        {canManage && editingCustomer ? (
           <form className="customer-edit-form" onSubmit={saveEdit}>
             <label className="form-field">
               <span>Full name</span>
@@ -204,7 +208,10 @@ export default function CustomerManager({
           <div className="table-wrap">
             <table className="data-table">
               <thead>
-                <tr><th>Customer</th><th>Phone</th><th>Reference</th><th>Added</th><th>Action</th></tr>
+                <tr>
+                  <th>Customer</th><th>Phone</th><th>Reference</th><th>Added</th>
+                  {canManage ? <th>Action</th> : null}
+                </tr>
               </thead>
               <tbody>
                 {customers.map((customer) => (
@@ -213,16 +220,18 @@ export default function CustomerManager({
                     <td>{customer.phone}</td>
                     <td>{customer.reference}</td>
                     <td>{new Date(customer.createdAt).toLocaleDateString("en-KE")}</td>
-                    <td>
-                      <button
-                        aria-label={`Edit customer ${customer.fullName}`}
-                        className="text-button"
-                        onClick={() => startEditing(customer)}
-                        type="button"
-                      >
-                        Edit
-                      </button>
-                    </td>
+                    {canManage ? (
+                      <td>
+                        <button
+                          aria-label={`Edit customer ${customer.fullName}`}
+                          className="text-button"
+                          onClick={() => startEditing(customer)}
+                          type="button"
+                        >
+                          Edit
+                        </button>
+                      </td>
+                    ) : null}
                   </tr>
                 ))}
               </tbody>
