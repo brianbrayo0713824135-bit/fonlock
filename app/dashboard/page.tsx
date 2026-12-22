@@ -435,6 +435,12 @@ export default async function DashboardPage() {
               <span aria-hidden="true">→</span>
             </a>
           ) : null}
+          {hasBusinessPermission(context.role, context.permissions, "devices.read") ? (
+            <a className="dashboard-link-card" href="/dashboard/activations">
+              <span><strong>Device activation</strong><small>Create, copy, revoke and review one-time codes</small></span>
+              <span aria-hidden="true">→</span>
+            </a>
+          ) : null}
           {hasBusinessPermission(context.role, context.permissions, "agreements.read") ? (
             <a className="dashboard-link-card" href="/dashboard/agreements">
               <span><strong>Financing agreements</strong><small>Schedules and agreement status</small></span>
