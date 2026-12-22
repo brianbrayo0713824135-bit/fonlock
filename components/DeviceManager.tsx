@@ -14,6 +14,19 @@ export type DeviceRow = {
   lastConnectedAt: string | null;
   createdAt: string;
   customer: { fullName: string; reference: string };
+  deviceReports: Array<{
+    manufacturer: string | null;
+    model: string | null;
+    androidVersion: string | null;
+    androidApiLevel: number | null;
+    appVersion: string | null;
+    deviceOwnerReported: boolean | null;
+    secureLockScreenReported: boolean | null;
+    storageEncryptionStatusReported: string | null;
+    networkConnectedReported: boolean | null;
+    appCapabilities: string[];
+    checkedAt: string;
+  }>;
 };
 
 export default function DeviceManager({
@@ -144,7 +157,7 @@ export default function DeviceManager({
           <div className="table-wrap">
             <table className="data-table">
               <thead>
-                <tr><th>Device</th><th>Customer</th><th>Android</th><th>Status</th><th>Last check-in</th><th>Serial</th></tr>
+                <tr><th>Device</th><th>Customer</th><th>Android</th><th>Status</th><th>Last check-in</th><th>Reported diagnostics</th><th>Serial</th></tr>
               </thead>
               <tbody>
                 {devices.map((device) => (
@@ -154,6 +167,71 @@ export default function DeviceManager({
                     <td>{device.androidVersion ?? "—"}</td>
                     <td>{device.status}</td>
                     <td>{device.lastConnectedAt ? new Date(device.lastConnectedAt).toLocaleString("en-KE") : "Never"}</td>
+                    <td>
+                      {device.deviceReports.length === 0 ? (
+                        "No reports"
+                      ) : (
+                        <details>
+                          <summary>
+                            Recent reports ({device.deviceReports.length})
+                          </summary>
+                          {device.deviceReports.map((report, index) => (
+                            <div key={`${report.checkedAt}-${index}`}>
+                              <small>
+                                {index === 0 ? "Latest" : "Earlier"} ·{" "}
+                                {new Date(report.checkedAt).toLocaleString("en-KE")} ·
+                                {" "}device-reported, not independently verified
+                              </small>
+                              <ul>
+                                <li>
+                                  Model: {report.manufacturer ?? "Unknown"}{" "}
+                                  {report.model ?? ""}
+                                </li>
+                                <li>
+                                  Android: {report.androidVersion ?? "Unknown"}
+                                  {report.androidApiLevel !== null
+                                    ? ` (API ${report.androidApiLevel})`
+                                    : ""}
+                                </li>
+                                <li>App version: {report.appVersion ?? "Unknown"}</li>
+                                <li>
+                                  Device owner:{" "}
+                                  {report.deviceOwnerReported === null
+                                    ? "Not reported"
+                                    : report.deviceOwnerReported
+                                      ? "Reported yes"
+                                      : "Reported no"}
+                                </li>
+                                <li>
+                                  Secure screen lock:{" "}
+                                  {report.secureLockScreenReported === null
+                                    ? "Not reported"
+                                    : report.secureLockScreenReported
+                                      ? "Reported yes"
+                                      : "Reported no"}
+                                </li>
+                                <li>
+                                  Storage encryption:{" "}
+                                  {report.storageEncryptionStatusReported ?? "Not reported"}
+                                </li>
+                                <li>
+                                  Network:{" "}
+                                  {report.networkConnectedReported === null
+                                    ? "Not reported"
+                                    : report.networkConnectedReported
+                                      ? "Reported connected"
+                                      : "Reported offline"}
+                                </li>
+                                <li>
+                                  App features:{" "}
+                                  {report.appCapabilities.join(", ") || "Not reported"}
+                                </li>
+                              </ul>
+                            </div>
+                          ))}
+                        </details>
+                      )}
+                    </td>
                     <td>{device.serialNumber ?? "—"}</td>
                   </tr>
                 ))}

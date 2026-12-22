@@ -20,7 +20,8 @@ test("device credentials are random URL-safe tokens and are stored as hashes", (
 });
 
 test("device reporting consent excludes invasive identifiers and restrictions", () => {
-  assert.equal(DEVICE_CONSENT_VERSION, "fonlock-device-reporting-v1");
+  assert.equal(DEVICE_CONSENT_VERSION, "fonlock-device-reporting-v2");
   assert.match(DEVICE_CONSENT_TEXT, /does not authorize device restrictions/i);
+  assert.match(DEVICE_CONSENT_TEXT, /self-reported diagnostics/i);
   assert.match(DEVICE_CONSENT_TEXT, /IMEI, or serial number/i);
 });

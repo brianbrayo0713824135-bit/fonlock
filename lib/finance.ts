@@ -17,6 +17,22 @@ export type PlannedPaymentAllocation = {
   amountCents: bigint;
 };
 
+export type RepaymentScheduleItem = {
+  sequence: number;
+  amountCents: bigint;
+  paidCents: bigint;
+  dueAt: Date;
+  waived: boolean;
+};
+
+export type RepaymentSummary = {
+  paidCents: bigint;
+  outstandingCents: bigint;
+  waivedCents: bigint;
+  progressPercent: number;
+  nextInstalment: RepaymentScheduleItem | null;
+};
+
 export const MAX_SCHEDULED_INSTALMENTS = 1200;
 
 export function parseKesAmount(value: unknown): bigint | null {
@@ -35,6 +51,102 @@ export function formatKesCents(cents: bigint): string {
   const whole = cents / 100n;
   const fraction = String(cents % 100n).padStart(2, "0");
   return `${whole}.${fraction}`;
+}
+
+export function summarizeRepaymentSchedule(
+  financedAmountCents: bigint,
+  instalments: RepaymentScheduleItem[],
+): RepaymentSummary {
+  if (financedAmountCents < 0n) {
+    throw new RangeError("Financed amount cannot be negative.");
+  }
+
+  let scheduledCents = 0n;
+  let paidCents = 0n;
+  let outstandingCents = 0n;
+  let waivedCents = 0n;
+  let nextInstalment: RepaymentScheduleItem | null = null;
+
+  for (const instalment of instalments) {
+    if (
+      !Number.isInteger(instalment.sequence) ||
+      instalment.sequence < 1 ||
+      instalment.amountCents <= 0n ||
+      instalment.paidCents < 0n ||
+      instalment.paidCents > instalment.amountCents ||
+      Number.isNaN(instalment.dueAt.getTime())
+    ) {
+      throw new RangeError("Instalment repayment data is invalid.");
+    }
+
+    scheduledCents += instalment.amountCents;
+    paidCents += instalment.paidCents;
+    if (instalment.waived) {
+      waivedCents += instalment.amountCents - instalment.paidCents;
+      continue;
+    }
+
+    const remainingCents = instalment.amountCents - instalment.paidCents;
+    outstandingCents += remainingCents;
+    if (
+      remainingCents > 0n &&
+      (nextInstalment === null ||
+        instalment.sequence < nextInstalment.sequence)
+    ) {
+      nextInstalment = instalment;
+    }
+  }
+
+  if (scheduledCents !== financedAmountCents) {
+    throw new RangeError("Instalment schedule does not match the financed amount.");
+  }
+
+  const resolvedCents = paidCents + waivedCents;
+  const progressPercent =
+    financedAmountCents === 0n
+      ? 100
+      : Number((resolvedCents * 100n) / financedAmountCents);
+
+  return {
+    paidCents,
+    outstandingCents,
+    waivedCents,
+    progressPercent,
+    nextInstalment,
+  };
+}
+
+export function getInstalmentDisplayStatus(
+  amountCents: bigint,
+  paidCents: bigint,
+  dueAt: Date,
+  gracePeriodDays: number,
+  waived = false,
+  now = new Date(),
+): "SCHEDULED" | "PARTIALLY_PAID" | "PAID" | "OVERDUE" | "WAIVED" {
+  if (
+    amountCents <= 0n ||
+    paidCents < 0n ||
+    paidCents > amountCents ||
+    Number.isNaN(dueAt.getTime()) ||
+    !Number.isInteger(gracePeriodDays) ||
+    gracePeriodDays < 0 ||
+    Number.isNaN(now.getTime())
+  ) {
+    throw new RangeError("Instalment status inputs are invalid.");
+  }
+  if (waived) {
+    return "WAIVED";
+  }
+  if (paidCents === amountCents) {
+    return "PAID";
+  }
+  const overdueAt =
+    dueAt.getTime() + gracePeriodDays * 24 * 60 * 60 * 1000;
+  if (now.getTime() > overdueAt) {
+    return "OVERDUE";
+  }
+  return paidCents > 0n ? "PARTIALLY_PAID" : "SCHEDULED";
 }
 
 export function allocatePaymentAcrossInstalments(

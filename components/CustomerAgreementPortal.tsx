@@ -11,6 +11,20 @@ type PortalData = {
     deposit: string;
     financedAmount: string;
     instalmentAmount: string;
+    balance: {
+      paid: string;
+      outstanding: string;
+      waived: string;
+      progressPercent: number;
+    };
+    nextInstalment: {
+      sequence: number;
+      amount: string;
+      paidAmount: string;
+      remainingAmount: string;
+      dueAt: string;
+      status: string;
+    } | null;
     frequency: string;
     startsAt: string;
     endsAt: string | null;
@@ -19,6 +33,7 @@ type PortalData = {
     consentVersion: string | null;
     customerName: string;
     businessName: string;
+    businessPhone: string | null;
     device: { manufacturer: string; model: string };
     instalments: Array<{
       sequence: number;
@@ -169,7 +184,11 @@ export default function CustomerAgreementPortal({ token }: { token: string }) {
       </a>
       <section className="auth-card portal-card" aria-labelledby="portal-title">
         <p className="eyebrow">CUSTOMER AGREEMENT</p>
-        <h1 className="auth-title" id="portal-title">Review your financing</h1>
+        <h1 className="auth-title" id="portal-title">
+          {data?.agreement.status === "DRAFT"
+            ? "Review your financing"
+            : "Your financing account"}
+        </h1>
         {loading ? <p className="auth-description">Loading agreement…</p> : null}
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         {data ? (
@@ -183,8 +202,32 @@ export default function CustomerAgreementPortal({ token }: { token: string }) {
               <div><dt>Original price</dt><dd>KES {data.agreement.originalPrice}</dd></div>
               <div><dt>Deposit</dt><dd>KES {data.agreement.deposit}</dd></div>
               <div><dt>Amount financed</dt><dd>KES {data.agreement.financedAmount}</dd></div>
+              <div><dt>Paid toward financing</dt><dd>KES {data.agreement.balance.paid}</dd></div>
+              <div><dt>Outstanding balance</dt><dd>KES {data.agreement.balance.outstanding}</dd></div>
               <div><dt>Instalment</dt><dd>KES {data.agreement.instalmentAmount} / {data.agreement.frequency.toLowerCase()}</dd></div>
             </dl>
+            <p className="portal-accepted">
+              Repayment progress: <strong>{data.agreement.balance.progressPercent}%</strong>
+              {data.agreement.balance.waived !== "0.00"
+                ? ` · KES ${data.agreement.balance.waived} waived`
+                : ""}
+            </p>
+            {data.agreement.nextInstalment ? (
+              <p className="portal-accepted">
+                Next outstanding instalment:{" "}
+                <strong>
+                  KES {data.agreement.nextInstalment.remainingAmount}
+                </strong>{" "}
+                due{" "}
+                {new Date(data.agreement.nextInstalment.dueAt).toLocaleDateString("en-KE")}
+                {" · "}
+                {data.agreement.nextInstalment.status}
+              </p>
+            ) : (
+              <p className="portal-accepted">
+                No instalment balance is currently outstanding.
+              </p>
+            )}
             <h2 className="portal-section-title">Instalment schedule</h2>
             <div className="table-wrap">
               <table className="data-table">
@@ -250,7 +293,8 @@ export default function CustomerAgreementPortal({ token }: { token: string }) {
                   : ""}
               </p>
             )}
-            {data.agreement.status === "ACTIVE" ? (
+            {data.agreement.status === "ACTIVE" &&
+            data.agreement.balance.outstanding !== "0.00" ? (
               <section className="portal-consent" aria-labelledby="portal-payment-title">
                 <h2 className="portal-section-title" id="portal-payment-title">Make a payment</h2>
                 <p>
@@ -288,8 +332,8 @@ export default function CustomerAgreementPortal({ token }: { token: string }) {
                   className="button-primary form-submit"
                   disabled={
                     paymentSubmitting ||
-                  !/^\+254[17]\d{8}$/.test(paymentPhone) ||
-                  !/^[1-9]\d{0,9}$/.test(paymentAmount)
+                    !/^\+254[17]\d{8}$/.test(paymentPhone) ||
+                    !/^[1-9]\d{0,9}$/.test(paymentAmount)
                   }
                   onClick={() => void requestPayment()}
                   type="button"
@@ -297,6 +341,16 @@ export default function CustomerAgreementPortal({ token }: { token: string }) {
                   {paymentSubmitting ? "Requesting…" : "Request M-Pesa prompt"}
                 </button>
               </section>
+            ) : data.agreement.status === "ACTIVE" ? (
+              <p className="portal-accepted">
+                No outstanding balance is available for a new payment request.
+              </p>
+            ) : null}
+            {data.agreement.businessPhone ? (
+              <p className="portal-safety">
+                Questions about this agreement? Contact {data.agreement.businessName} at{" "}
+                {data.agreement.businessPhone}.
+              </p>
             ) : null}
             <p className="portal-safety">
               This page displays financing information only. FonLock does not lock your phone,

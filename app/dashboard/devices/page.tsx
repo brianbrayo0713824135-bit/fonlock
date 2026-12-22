@@ -31,6 +31,23 @@ export default async function DevicesPage() {
         lastConnectedAt: true,
         createdAt: true,
         customer: { select: { fullName: true, reference: true } },
+        deviceReports: {
+          orderBy: { checkedAt: "desc" },
+          take: 5,
+          select: {
+            manufacturer: true,
+            model: true,
+            androidVersion: true,
+            androidApiLevel: true,
+            appVersion: true,
+            deviceOwnerReported: true,
+            secureLockScreenReported: true,
+            storageEncryptionStatusReported: true,
+            networkConnectedReported: true,
+            appCapabilities: true,
+            checkedAt: true,
+          },
+        },
       },
     }),
     prisma.business.findUnique({
@@ -43,6 +60,10 @@ export default async function DevicesPage() {
     ...device,
     lastConnectedAt: device.lastConnectedAt?.toISOString() ?? null,
     createdAt: device.createdAt.toISOString(),
+    deviceReports: device.deviceReports.map((report) => ({
+      ...report,
+      checkedAt: report.checkedAt.toISOString(),
+    })),
   }));
 
   return (

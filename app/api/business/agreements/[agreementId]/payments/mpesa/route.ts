@@ -7,7 +7,12 @@ import {
   hashAgreementInvitationToken,
   isAgreementInvitationToken,
 } from "@/lib/agreement-invitation";
-import { parseKesAmount, formatKesCents } from "@/lib/finance";
+import { authenticateDeviceRequest } from "@/lib/device-api";
+import {
+  formatKesCents,
+  parseKesAmount,
+  summarizeRepaymentSchedule,
+} from "@/lib/finance";
 import {
   createCallbackToken,
   createPaymentCallbackUrl,
@@ -58,6 +63,8 @@ export async function POST(
   const access = await getTenantActor(request);
   let businessId: string;
   let actorId: string | null;
+  let deviceCredentialId: string | null = null;
+  let deviceId: string | null = null;
   if (access.ok) {
     businessId = access.actor.businessId;
     actorId = access.actor.userId;
@@ -83,20 +90,46 @@ export async function POST(
         },
       },
     });
-    if (
-      !invitation ||
-      invitation.agreementId !== agreementId ||
-      invitation.revokedAt !== null ||
-      invitation.expiresAt <= new Date() ||
-      invitation.agreement.status !== "ACTIVE" ||
-      invitation.agreement.customerAcceptedAt === null
-    ) {
-      return errorResponse("A valid customer portal link is required.", 401);
+    if (invitation) {
+      if (
+        invitation.agreementId !== agreementId ||
+        invitation.revokedAt !== null ||
+        invitation.expiresAt <= new Date() ||
+        invitation.agreement.status !== "ACTIVE" ||
+        invitation.agreement.customerAcceptedAt === null
+      ) {
+        return errorResponse("A valid customer portal link is required.", 401);
+      }
+      businessId = invitation.businessId;
+      actorId = null;
+    } else {
+      const deviceAuthentication = await authenticateDeviceRequest(request);
+      if (!deviceAuthentication.ok) {
+        return errorResponse(
+          deviceAuthentication.error,
+          deviceAuthentication.status,
+        );
+      }
+      const deviceAgreement = await prisma.financingAgreement.findFirst({
+        where: {
+          id: agreementId,
+          businessId: deviceAuthentication.businessId,
+          deviceId: deviceAuthentication.deviceId,
+          status: "ACTIVE",
+          customerAcceptedAt: { not: null },
+        },
+        select: { id: true },
+      });
+      if (!deviceAgreement) {
+        return errorResponse("The agreement is not available for this device.", 401);
+      }
+      businessId = deviceAuthentication.businessId;
+      actorId = null;
+      deviceCredentialId = deviceAuthentication.credentialId;
+      deviceId = deviceAuthentication.deviceId;
     }
-    businessId = invitation.businessId;
-    actorId = null;
   }
-  if (!hasTrustedOrigin(request)) {
+  if (deviceCredentialId === null && !hasTrustedOrigin(request)) {
     return errorResponse("Request origin is not allowed.", 403);
   }
 
@@ -235,6 +268,21 @@ export async function POST(
           AND "businessId" = ${businessId}::uuid
         FOR UPDATE
       `);
+      if (deviceCredentialId !== null && deviceId !== null) {
+        const credentialUpdate =
+          await transaction.deviceCredential.updateMany({
+            where: {
+              id: deviceCredentialId,
+              businessId,
+              deviceId,
+              revokedAt: null,
+            },
+            data: { lastUsedAt: new Date() },
+          });
+        if (credentialUpdate.count !== 1) {
+          return { kind: "credential-revoked" as const };
+        }
+      }
       const lockedAgreement = await transaction.financingAgreement.findFirst({
         where: {
           id: agreementId,
@@ -277,9 +325,60 @@ export async function POST(
       if (financedCents === null || reservedCents === null) {
         throw new Error("Stored financing amounts are invalid.");
       }
+      const instalments = await transaction.instalment.findMany({
+        where: {
+          businessId,
+          agreementId,
+        },
+        orderBy: { sequence: "asc" },
+        select: {
+          sequence: true,
+          amount: true,
+          dueAt: true,
+          status: true,
+          allocations: {
+            where: { payment: { status: "CONFIRMED" } },
+            select: { amount: true },
+          },
+        },
+      });
+      const repayment = summarizeRepaymentSchedule(
+        financedCents,
+        instalments.map((instalment) => {
+          const amount = parseKesAmount(instalment.amount.toFixed(2));
+          const paid = instalment.allocations.reduce(
+            (allocated, allocation) => {
+              const allocationCents = parseKesAmount(
+                allocation.amount.toFixed(2),
+              );
+              if (allocationCents === null) {
+                throw new Error("Stored instalment allocation is invalid.");
+              }
+              return allocated + allocationCents;
+            },
+            0n,
+          );
+          if (amount === null || paid > amount) {
+            throw new Error("Stored instalment balance is invalid.");
+          }
+          return {
+            sequence: instalment.sequence,
+            amountCents: amount,
+            paidCents: paid,
+            dueAt: instalment.dueAt,
+            waived: instalment.status === "WAIVED",
+          };
+        }),
+      );
+      const unreservedCents =
+        financedCents > reservedCents ? financedCents - reservedCents : 0n;
+      const collectibleCents =
+        repayment.outstandingCents < unreservedCents
+          ? repayment.outstandingCents
+          : unreservedCents;
       if (
-        financedCents <= reservedCents ||
-        amountCents > financedCents - reservedCents
+        collectibleCents === 0n ||
+        amountCents > collectibleCents
       ) {
         return { kind: "balance-exceeded" as const };
       }
@@ -354,6 +453,9 @@ export async function POST(
       "The agreement must be active and accepted before payment.",
       409,
     );
+  }
+  if (payment.kind === "credential-revoked") {
+    return errorResponse("Device credential is invalid or revoked.", 401);
   }
   if (payment.kind === "balance-exceeded") {
     return errorResponse("Payment amount exceeds the outstanding balance.", 422);

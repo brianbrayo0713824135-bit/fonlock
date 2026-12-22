@@ -36,6 +36,13 @@ class DeviceTokenStore(context: Context) {
         return String(cipher.doFinal(encrypted), Charsets.UTF_8)
     }
 
+    fun clear() {
+        preferences.edit()
+            .remove(TOKEN_KEY)
+            .remove(IV_KEY)
+            .apply()
+    }
+
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE)
         keyStore.load(null)

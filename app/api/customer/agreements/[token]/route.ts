@@ -1,4 +1,3 @@
-import { Prisma } from "@prisma/client";
 import { NextRequest, NextResponse } from "next/server";
 import {
   AGREEMENT_CONSENT_TEXT,
@@ -6,6 +5,12 @@ import {
   hashAgreementInvitationToken,
   isAgreementInvitationToken,
 } from "@/lib/agreement-invitation";
+import {
+  formatKesCents,
+  getInstalmentDisplayStatus,
+  parseKesAmount,
+  summarizeRepaymentSchedule,
+} from "@/lib/finance";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
@@ -47,11 +52,12 @@ export async function GET(
           frequency: true,
           startsAt: true,
           endsAt: true,
+          gracePeriodDays: true,
           status: true,
           customerAcceptedAt: true,
           customerConsentVersion: true,
           customer: { select: { fullName: true } },
-          business: { select: { name: true } },
+          business: { select: { name: true, phone: true } },
           device: { select: { manufacturer: true, model: true } },
           instalments: {
             orderBy: { sequence: "asc" },
@@ -60,7 +66,10 @@ export async function GET(
               amount: true,
               dueAt: true,
               status: true,
-              allocations: { select: { amount: true } },
+              allocations: {
+                where: { payment: { status: "CONFIRMED" } },
+                select: { amount: true },
+              },
             },
           },
           payments: {
@@ -86,6 +95,57 @@ export async function GET(
   }
 
   const agreement = invitation.agreement;
+  const financedCents = parseKesAmount(agreement.financedAmount.toFixed(2));
+  if (financedCents === null) {
+    throw new Error("Stored financed amount is invalid.");
+  }
+  const instalments = agreement.instalments.map((instalment) => {
+    const amountCents = parseKesAmount(instalment.amount.toFixed(2));
+    const paidCents = instalment.allocations.reduce((total, allocation) => {
+      const allocationCents = parseKesAmount(allocation.amount.toFixed(2));
+      if (allocationCents === null) {
+        throw new Error("Stored instalment allocation is invalid.");
+      }
+      return total + allocationCents;
+    }, 0n);
+    if (amountCents === null) {
+      throw new Error("Stored instalment amount is invalid.");
+    }
+    return {
+      sequence: instalment.sequence,
+      amountCents,
+      paidCents,
+      dueAt: instalment.dueAt,
+      waived: instalment.status === "WAIVED",
+      status:
+        agreement.status === "ACTIVE"
+          ? getInstalmentDisplayStatus(
+              amountCents,
+              paidCents,
+              instalment.dueAt,
+              agreement.gracePeriodDays,
+              instalment.status === "WAIVED",
+            )
+          : instalment.status,
+    };
+  });
+  const summary = summarizeRepaymentSchedule(
+    financedCents,
+    instalments.map((instalment) => ({
+      sequence: instalment.sequence,
+      amountCents: instalment.amountCents,
+      paidCents: instalment.paidCents,
+      dueAt: instalment.dueAt,
+      waived: instalment.waived,
+    })),
+  );
+  const nextInstalment = summary.nextInstalment
+    ? instalments.find(
+        (instalment) =>
+          instalment.sequence === summary.nextInstalment?.sequence,
+      ) ?? null
+    : null;
+
   return NextResponse.json(
     {
       invitation: {
@@ -99,6 +159,24 @@ export async function GET(
         deposit: agreement.deposit.toFixed(2),
         financedAmount: agreement.financedAmount.toFixed(2),
         instalmentAmount: agreement.instalmentAmount.toFixed(2),
+        balance: {
+          paid: formatKesCents(summary.paidCents),
+          outstanding: formatKesCents(summary.outstandingCents),
+          waived: formatKesCents(summary.waivedCents),
+          progressPercent: summary.progressPercent,
+        },
+        nextInstalment: nextInstalment
+          ? {
+              sequence: nextInstalment.sequence,
+              amount: formatKesCents(nextInstalment.amountCents),
+              paidAmount: formatKesCents(nextInstalment.paidCents),
+              remainingAmount: formatKesCents(
+                nextInstalment.amountCents - nextInstalment.paidCents,
+              ),
+              dueAt: nextInstalment.dueAt.toISOString(),
+              status: nextInstalment.status,
+            }
+          : null,
         frequency: agreement.frequency,
         startsAt: agreement.startsAt.toISOString(),
         endsAt: agreement.endsAt?.toISOString() ?? null,
@@ -107,16 +185,12 @@ export async function GET(
         consentVersion: agreement.customerConsentVersion,
         customerName: agreement.customer.fullName,
         businessName: agreement.business.name,
+        businessPhone: agreement.business.phone,
         device: agreement.device,
-        instalments: agreement.instalments.map((instalment) => ({
+        instalments: instalments.map((instalment) => ({
           sequence: instalment.sequence,
-          amount: instalment.amount.toFixed(2),
-          paidAmount: instalment.allocations
-            .reduce(
-              (total, allocation) => total.add(allocation.amount),
-              new Prisma.Decimal(0),
-            )
-            .toFixed(2),
+          amount: formatKesCents(instalment.amountCents),
+          paidAmount: formatKesCents(instalment.paidCents),
           dueAt: instalment.dueAt.toISOString(),
           status: instalment.status,
         })),

@@ -286,6 +286,34 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
               throw new Error("Instalment changed during payment allocation.");
             }
           }
+          const remainingInstalments = await transaction.instalment.count({
+            where: {
+              businessId: payment.businessId,
+              agreementId: payment.agreementId,
+              status: { notIn: ["PAID", "WAIVED"] },
+            },
+          });
+          if (remainingInstalments === 0) {
+            const completedAgreement =
+              await transaction.financingAgreement.updateMany({
+                where: {
+                  id: payment.agreementId,
+                  businessId: payment.businessId,
+                  status: "ACTIVE",
+                },
+                data: { status: "COMPLETED" },
+              });
+            if (completedAgreement.count === 1) {
+              await transaction.auditLog.create({
+                data: {
+                  businessId: payment.businessId,
+                  action: "AGREEMENT_COMPLETED",
+                  targetType: "AGREEMENT",
+                  targetId: payment.agreementId,
+                },
+              });
+            }
+          }
         }
         await transaction.auditLog.create({
           data: {

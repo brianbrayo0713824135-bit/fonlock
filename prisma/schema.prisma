@@ -104,6 +104,7 @@ model Business {
   callbacks  PaymentCallback[]
   enrolments DeviceEnrolment[]
   commands   DeviceCommand[]
+  deviceReports DeviceReport[]
   agreementInvitations AgreementInvitation[]
   deviceCredentials DeviceCredential[]
   notifications Notification[]
@@ -169,6 +170,7 @@ model Device {
   agreements FinancingAgreement[]
   enrolments DeviceEnrolment[]
   commands   DeviceCommand[]
+  deviceReports DeviceReport[]
   credentials DeviceCredential[]
   policy     DevicePolicy?
 
@@ -327,7 +329,7 @@ model DeviceEnrolment {
   businessId  String         @db.Uuid
   deviceId    String         @db.Uuid
   method      EnrolmentMethod
-  consentVersion String      @default("fonlock-device-reporting-v1")
+  consentVersion String      @default("fonlock-device-reporting-v2")
   consentedAt DateTime
   enrolledAt  DateTime?
   endedAt     DateTime?
@@ -352,6 +354,28 @@ model DeviceCredential {
   device   Device   @relation(fields: [businessId, deviceId], references: [businessId, id], onDelete: Restrict)
 
   @@index([businessId, deviceId, revokedAt])
+}
+
+model DeviceReport {
+  id                               String   @id @default(uuid()) @db.Uuid
+  businessId                       String   @db.Uuid
+  deviceId                         String   @db.Uuid
+  manufacturer                     String?
+  model                            String?
+  androidVersion                   String?
+  androidApiLevel                  Int?
+  appVersion                       String?
+  deviceOwnerReported              Boolean?
+  secureLockScreenReported         Boolean?
+  storageEncryptionStatusReported  String?
+  networkConnectedReported         Boolean?
+  appCapabilities                  String[] @default([])
+  checkedAt                        DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  device   Device   @relation(fields: [businessId, deviceId], references: [businessId, id], onDelete: Restrict)
+
+  @@index([businessId, deviceId, checkedAt])
 }
 
 model DevicePolicy {

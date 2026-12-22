@@ -1,8 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import {
-  hashDeviceCredential,
-  isDeviceCredential,
-} from "@/lib/device-credentials";
+import { authenticateDeviceRequest } from "@/lib/device-api";
+import { parseDeviceReport } from "@/lib/device-report";
 import { prisma } from "@/lib/prisma";
 import { readBoundedJson } from "@/lib/request-body";
 
@@ -16,11 +15,9 @@ function errorResponse(message: string, status: number): NextResponse {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  const authorization = request.headers.get("authorization") ?? "";
-  const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(authorization);
-  const token = match?.[1];
-  if (!token || !isDeviceCredential(token)) {
-    return errorResponse("Device authentication is required.", 401);
+  const authentication = await authenticateDeviceRequest(request);
+  if (!authentication.ok) {
+    return errorResponse(authentication.error, authentication.status);
   }
   if (
     request.headers
@@ -43,36 +40,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   ) {
     return errorResponse("Request body must be a JSON object.", 400);
   }
-  const input = body.value as { androidVersion?: unknown };
-  if (
-    input.androidVersion !== undefined &&
-    (typeof input.androidVersion !== "string" ||
-      input.androidVersion.trim().length > 32)
-  ) {
-    return errorResponse("Device report fields are invalid.", 400);
+  const parsedReport = parseDeviceReport(body.value);
+  if (!parsedReport.valid) {
+    return errorResponse(parsedReport.error, 400);
   }
-
-  const credential = await prisma.deviceCredential.findUnique({
-    where: { tokenHash: hashDeviceCredential(token) },
-    select: {
-      id: true,
-      businessId: true,
-      deviceId: true,
-      revokedAt: true,
-      device: { select: { status: true } },
-    },
-  });
-  if (!credential || credential.revokedAt !== null) {
-    return errorResponse("Device credential is invalid or revoked.", 401);
-  }
-  if (credential.device.status === "RELEASED") {
-    return errorResponse("This device has been released from FonLock.", 403);
-  }
+  const report = parsedReport.report;
 
   const now = new Date();
   const updated = await prisma.$transaction(async (transaction) => {
     const credentialUpdate = await transaction.deviceCredential.updateMany({
-      where: { id: credential.id, revokedAt: null },
+      where: {
+        id: authentication.credentialId,
+        businessId: authentication.businessId,
+        deviceId: authentication.deviceId,
+        revokedAt: null,
+      },
       data: { lastUsedAt: now },
     });
     if (credentialUpdate.count !== 1) {
@@ -80,18 +62,30 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
     const deviceUpdate = await transaction.device.updateMany({
       where: {
-        id: credential.deviceId,
-        businessId: credential.businessId,
+        id: authentication.deviceId,
+        businessId: authentication.businessId,
         status: { not: "RELEASED" },
       },
       data: {
         lastConnectedAt: now,
-        ...(typeof input.androidVersion === "string"
-          ? { androidVersion: input.androidVersion.trim() || null }
+        ...(report.androidVersion !== null
+          ? { androidVersion: report.androidVersion }
           : {}),
       },
     });
-    return deviceUpdate.count === 1 ? "updated" as const : "released" as const;
+    if (deviceUpdate.count !== 1) {
+      return "released" as const;
+    }
+    await transaction.deviceReport.create({
+      data: {
+        id: randomUUID(),
+        businessId: authentication.businessId,
+        deviceId: authentication.deviceId,
+        ...report,
+        checkedAt: now,
+      },
+    });
+    return "updated" as const;
   });
   if (updated === "revoked") {
     return errorResponse("Device credential is invalid or revoked.", 401);
@@ -102,9 +96,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   return NextResponse.json(
     {
-      status: credential.device.status,
+      status: authentication.deviceStatus,
       managementMode: "reporting-only",
       checkedInAt: now.toISOString(),
+      reportConfidence: "device-reported-not-independently-verified",
     },
     { headers: { "Cache-Control": "no-store" } },
   );
