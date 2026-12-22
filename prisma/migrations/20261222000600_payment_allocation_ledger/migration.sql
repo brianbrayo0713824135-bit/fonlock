@@ -100,7 +100,7 @@ instalment_ranges AS (
     FROM "Instalment" instalment
     WHERE instalment."status" <> 'WAIVED'::"InstalmentStatus"
 ),
-overlaps AS (
+allocation_overlaps AS (
     SELECT
         payment."businessId",
         payment."paymentId",
@@ -130,7 +130,7 @@ SELECT
     allocation_source."instalmentId",
     allocation_source."amount",
     allocation_source."allocatedAt"
-FROM overlaps allocation_source
+FROM allocation_overlaps allocation_source
 WHERE allocation_source."amount" > 0;
 
 WITH instalment_totals AS (

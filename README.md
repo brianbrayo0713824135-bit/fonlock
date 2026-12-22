@@ -10,7 +10,7 @@ FonLock is being bootstrapped as a responsible device-financing management platf
 
 ## Local development
 
-1. Copy `.env.example` to `.env` and set `DATABASE_URL` to a development PostgreSQL database.
+1. Copy `.env.example` to `.env` and set `DATABASE_URL` to a pooled, least-privilege app connection and `DIRECT_URL` to a direct PostgreSQL connection for migrations.
 2. Replace both example secrets with independent random values of at least 32 bytes. For example, run `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"` twice.
 3. Install dependencies with `npm install`.
 4. Generate the Prisma client with `npm run db:generate`.
@@ -21,7 +21,7 @@ The production build command also generates the Prisma client before running Nex
 
 The public page is available at `http://localhost:3000`.
 
-To provision the first super administrator, set `BOOTSTRAP_SUPER_ADMIN_EMAIL` and `BOOTSTRAP_SUPER_ADMIN_PASSWORD` in the process environment and run `npm run db:bootstrap-super-admin`. The command refuses to create a second super administrator; it does not expose a public privilege-escalation route.
+To provision the first super administrator, set `BOOTSTRAP_SUPER_ADMIN_EMAIL` and a unique, strong `BOOTSTRAP_SUPER_ADMIN_PASSWORD` in the process environment and run `npm run db:bootstrap-super-admin`. The command refuses to create a second super administrator; it does not expose a public privilege-escalation route.
 
 ## Current scope and safety
 
@@ -30,7 +30,7 @@ To provision the first super administrator, set `BOOTSTRAP_SUPER_ADMIN_EMAIL` an
 - Customer/device registration and draft financing schedules are tenant-scoped. Schedules use decimal-safe arithmetic and are capped at 1,200 instalments per agreement. Drafts do not imply customer consent or enable device restrictions.
 - Business users can update customer contact details within their own tenant; edits are validated and recorded in the audit log.
 - Business administrators can update their business name, phone, and registration number. Staff accounts cannot change organization settings.
-- The authentication API uses same-origin checks and Vercel's trusted `x-vercel-forwarded-for` header in production. Configure independent `SESSION_SECRET` and `RATE_LIMIT_SECRET` values before using it.
+- The authentication API uses same-origin checks and Vercel's trusted `x-vercel-forwarded-for` header in production. Configure independent `SESSION_SECRET` and `RATE_LIMIT_SECRET` values before using it. In production, keep `DATABASE_URL` scoped to the app role; keep `DIRECT_URL` out of Vercel and use it only from a trusted environment for migrations.
 - Database models establish tenant-scoped relations and store activation-code hashes rather than plaintext codes.
 - M-Pesa Daraja STK requests and callbacks have a server-side implementation. Callbacks are bound to a per-payment secret, checked against the requested amount and phone, verified with Daraja's status query, and recorded idempotently. Confirmed payments are allocated in exact cents to the oldest outstanding instalments; the allocation migration backfills historical confirmed payments and stops for manual reconciliation if confirmed totals exceed non-waived instalments. Reversals and manual-cash reconciliation are not implemented. Tenant-scoped payment history is available in the business dashboard. Configure valid sandbox credentials and a publicly reachable HTTPS callback URL before testing; no live M-Pesa request has been made.
 - Business users can export their tenant's payment records as a CSV for a Nairobi-local date range (maximum 366 days and 5,000 rows). Export requests are audit-logged, and CSV cells are escaped against spreadsheet formula injection.
