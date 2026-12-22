@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 export type CustomerOption = { id: string; fullName: string; reference: string };
@@ -10,10 +10,12 @@ export type DeviceRow = {
   model: string;
   androidVersion: string | null;
   serialNumber: string | null;
+  imei: string | null;
   status: string;
   lastConnectedAt: string | null;
   createdAt: string;
   customer: { fullName: string; reference: string };
+  agreements?: Array<{ id: string; agreementNumber: string; status: string }>;
   deviceReports: Array<{
     manufacturer: string | null;
     model: string | null;
@@ -27,6 +29,20 @@ export type DeviceRow = {
     appCapabilities: string[];
     checkedAt: string;
   }>;
+};
+
+type DeviceCommandRow = {
+  id: string;
+  type: "RESTRICT" | "RELEASE";
+  status: string;
+  reason: string | null;
+  createdAt: string;
+  expiresAt: string;
+  result: {
+    outcome: string;
+    deviceOwnerReported: boolean | null;
+    receivedAt: string;
+  } | null;
 };
 
 export default function DeviceManager({
@@ -44,8 +60,20 @@ export default function DeviceManager({
   const [model, setModel] = useState("");
   const [androidVersion, setAndroidVersion] = useState("");
   const [serialNumber, setSerialNumber] = useState("");
+  const [imei, setImei] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [commandReasons, setCommandReasons] = useState<Record<string, string>>({});
+  const [commandMessages, setCommandMessages] = useState<Record<string, string>>({});
+  const [commandErrors, setCommandErrors] = useState<Record<string, string>>({});
+  const [commandHistory, setCommandHistory] = useState<Record<string, DeviceCommandRow[]>>({});
+  const [commandBusyId, setCommandBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!customerId && customers[0]?.id) {
+      setCustomerId(customers[0].id);
+    }
+  }, [customerId, customers]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -61,22 +89,110 @@ export default function DeviceManager({
           model,
           androidVersion,
           serialNumber,
+          imei,
         }),
       });
       if (!response.ok) {
-        const result = (await response.json()) as { error?: string };
-        setError(result.error ?? "Device could not be registered.");
+        const result = (await response.json().catch(() => ({}))) as { error?: string };
+        setError(result.error ?? `Device could not be registered (HTTP ${response.status}).`);
         return;
       }
       setManufacturer("");
       setModel("");
       setAndroidVersion("");
       setSerialNumber("");
+      setImei("");
       router.refresh();
     } catch {
       setError("Could not reach FonLock. Try again.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function loadCommandHistory(deviceId: string) {
+    setCommandErrors((current) => ({ ...current, [deviceId]: "" }));
+    try {
+      const response = await fetch(`/api/business/devices/${deviceId}/commands`, {
+        cache: "no-store",
+      });
+      const body = (await response.json().catch(() => ({}))) as {
+        commands?: DeviceCommandRow[];
+        error?: string;
+      };
+      if (!response.ok) {
+        setCommandErrors((current) => ({
+          ...current,
+          [deviceId]: body.error ?? `Command history failed (HTTP ${response.status}).`,
+        }));
+        return;
+      }
+      setCommandHistory((current) => ({ ...current, [deviceId]: body.commands ?? [] }));
+    } catch {
+      setCommandErrors((current) => ({
+        ...current,
+        [deviceId]: "Could not reach FonLock. Try again.",
+      }));
+    }
+  }
+
+  async function sendDeviceCommand(
+    device: DeviceRow,
+    type: "RESTRICT" | "RELEASE",
+  ) {
+    const reason = (commandReasons[device.id] ?? "").trim();
+    if (reason.length < 10) {
+      setCommandErrors((current) => ({
+        ...current,
+        [device.id]: "Enter a reason of at least 10 characters.",
+      }));
+      return;
+    }
+    setCommandBusyId(device.id);
+    setCommandErrors((current) => ({ ...current, [device.id]: "" }));
+    setCommandMessages((current) => ({ ...current, [device.id]: "" }));
+    try {
+      const idempotencyKey =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const response = await fetch(`/api/business/devices/${device.id}/commands`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey,
+        },
+        body: JSON.stringify({
+          type,
+          reason,
+          agreementId: device.agreements?.[0]?.id ?? null,
+        }),
+      });
+      const body = (await response.json().catch(() => ({}))) as {
+        error?: string;
+        command?: { id: string; status: string };
+      };
+      if (!response.ok) {
+        setCommandErrors((current) => ({
+          ...current,
+          [device.id]: body.error ?? `Command failed (HTTP ${response.status}).`,
+        }));
+        return;
+      }
+      setCommandReasons((current) => ({ ...current, [device.id]: "" }));
+      setCommandMessages((current) => ({
+        ...current,
+        [device.id]: `${type} command queued. It takes effect only after the enrolled Device Owner app verifies and applies it.`,
+      }));
+      await loadCommandHistory(device.id);
+      router.refresh();
+    } catch {
+      setCommandErrors((current) => ({
+        ...current,
+        [device.id]: "Could not reach FonLock. Try again.",
+      }));
+    } finally {
+      setCommandBusyId(null);
     }
   }
 
@@ -140,6 +256,16 @@ export default function DeviceManager({
                 value={serialNumber}
               />
             </label>
+            <label className="form-field">
+              <span>IMEI <small>(optional, 14–17 digits)</small></span>
+              <input
+                inputMode="numeric"
+                maxLength={17}
+                onChange={(event) => setImei(event.target.value)}
+                placeholder="35XXXXXXXXXXXXX"
+                value={imei}
+              />
+            </label>
           </>
         )}
         {error ? <p className="form-error" role="alert">{error}</p> : null}
@@ -161,7 +287,7 @@ export default function DeviceManager({
           <div className="table-wrap">
             <table className="data-table">
               <thead>
-                <tr><th>Device</th><th>Customer</th><th>Android</th><th>Status</th><th>Last check-in</th><th>Reported diagnostics</th><th>Serial</th></tr>
+                <tr><th>Device</th><th>Customer</th><th>Android</th><th>Status</th><th>Last check-in</th><th>Reported diagnostics</th><th>Serial / IMEI</th>{canManage ? <th>Commands</th> : null}</tr>
               </thead>
               <tbody>
                 {devices.map((device) => (
@@ -236,7 +362,75 @@ export default function DeviceManager({
                         </details>
                       )}
                     </td>
-                    <td>{device.serialNumber ?? "—"}</td>
+                    <td>
+                      {device.serialNumber ?? "—"}
+                      {device.imei ? <small>IMEI: {device.imei}</small> : null}
+                    </td>
+                    {canManage ? (
+                      <td>
+                        <details
+                          onToggle={(event) => {
+                            if ((event.currentTarget as HTMLDetailsElement).open && !commandHistory[device.id]) {
+                              void loadCommandHistory(device.id);
+                            }
+                          }}
+                        >
+                          <summary>Manage</summary>
+                          <div className="agreement-invitation-controls">
+                            <input
+                              aria-label={`Command reason for ${device.manufacturer} ${device.model}`}
+                              maxLength={500}
+                              onChange={(event) =>
+                                setCommandReasons((current) => ({
+                                  ...current,
+                                  [device.id]: event.target.value,
+                                }))
+                              }
+                              placeholder="Reason (10+ characters)"
+                              value={commandReasons[device.id] ?? ""}
+                            />
+                            <button
+                              className="button-secondary"
+                              disabled={commandBusyId === device.id}
+                              onClick={() => void sendDeviceCommand(device, "RESTRICT")}
+                              type="button"
+                            >
+                              Queue RESTRICT
+                            </button>
+                            <button
+                              className="button-secondary"
+                              disabled={commandBusyId === device.id}
+                              onClick={() => void sendDeviceCommand(device, "RELEASE")}
+                              type="button"
+                            >
+                              Queue RELEASE
+                            </button>
+                            {commandMessages[device.id] ? (
+                              <small>{commandMessages[device.id]}</small>
+                            ) : null}
+                            {commandErrors[device.id] ? (
+                              <small className="form-error" role="alert">
+                                {commandErrors[device.id]}
+                              </small>
+                            ) : null}
+                            {commandHistory[device.id]?.length ? (
+                              <ul>
+                                {commandHistory[device.id].slice(0, 5).map((cmd) => (
+                                  <li key={cmd.id}>
+                                    <small>
+                                      {cmd.type} · {cmd.status}
+                                      {cmd.result
+                                        ? ` (${cmd.result.outcome}, DO=${cmd.result.deviceOwnerReported === null ? "?" : cmd.result.deviceOwnerReported ? "yes" : "no"})`
+                                        : ""}
+                                    </small>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
+                          </div>
+                        </details>
+                      </td>
+                    ) : null}
                   </tr>
                 ))}
               </tbody>

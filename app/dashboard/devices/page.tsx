@@ -28,10 +28,16 @@ export default async function DevicesPage() {
         model: true,
         androidVersion: true,
         serialNumber: true,
+        imei: true,
         status: true,
         lastConnectedAt: true,
         createdAt: true,
         customer: { select: { fullName: true, reference: true } },
+        agreements: {
+          orderBy: { createdAt: "desc" },
+          take: 1,
+          select: { id: true, agreementNumber: true, status: true },
+        },
         deviceReports: {
           orderBy: { checkedAt: "desc" },
           take: 5,

@@ -3,8 +3,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { hasTrustedOrigin } from "@/lib/auth";
 import { getTenantActor } from "@/lib/tenant-api";
 import { prisma } from "@/lib/prisma";
-import { parseCustomerInput } from "@/lib/customer";
+import { parseCustomerInputWithError } from "@/lib/customer";
 import { hashPassword } from "@/lib/password";
+import { mapPrismaError } from "@/lib/prisma-errors";
 import { readBoundedJson } from "@/lib/request-body";
 
 export const runtime = "nodejs";
@@ -87,51 +88,81 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (result.kind === "invalid") {
     return errorResponse("Request body must be valid JSON.", 400);
   }
-  const customerInput = parseCustomerInput(result.value);
-  if (!customerInput) {
-    return errorResponse("Customer fields are invalid.", 400);
+  const parsedCustomer = parseCustomerInputWithError(result.value);
+  if (!parsedCustomer.ok) {
+    return errorResponse(parsedCustomer.error, 400);
   }
+  const customerInput = parsedCustomer.data;
   const accountPassword =
     typeof (result.value as Record<string, unknown>).accountPassword === "string"
-      ? (result.value as Record<string, unknown>).accountPassword as string
+      ? ((result.value as Record<string, unknown>).accountPassword as string)
       : null;
   if (accountPassword !== null && (!customerInput.email || accountPassword.length < 12)) {
     return errorResponse("A customer account password requires email and at least 12 characters.", 400);
   }
   const passwordHash = accountPassword ? await hashPassword(accountPassword) : null;
 
-  const reference = `CUS-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
-  const customer = await prisma.$transaction(async (transaction) => {
-    const created = await transaction.customer.create({
-      data: {
+  try {
+    const duplicate = await prisma.customer.findFirst({
+      where: {
         businessId: access.actor.businessId,
-        ...customerInput,
-        ...(passwordHash ? { passwordHash } : {}),
-        reference,
+        OR: [
+          { phone: customerInput.phone },
+          ...(customerInput.email ? [{ email: customerInput.email }] : []),
+        ],
       },
-      select: {
-        id: true,
-        fullName: true,
-        phone: true,
-        email: true,
-        reference: true,
-        createdAt: true,
-      },
+      select: { phone: true, email: true },
     });
-    await transaction.auditLog.create({
-      data: {
-        businessId: access.actor.businessId,
-        actorId: access.actor.userId,
-        action: "CUSTOMER_CREATED",
-        targetType: "CUSTOMER",
-        targetId: created.id,
-      },
-    });
-    return created;
-  });
+    if (duplicate) {
+      const reason =
+        duplicate.phone === customerInput.phone
+          ? "A customer with this phone number already exists."
+          : "A customer with this email address already exists.";
+      return errorResponse(reason, 409);
+    }
 
-  return NextResponse.json(customer, {
-    status: 201,
-    headers: { "Cache-Control": "no-store" },
-  });
+    const reference = `CUS-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
+    const customer = await prisma.$transaction(async (transaction) => {
+      const created = await transaction.customer.create({
+        data: {
+          businessId: access.actor.businessId,
+          ...customerInput,
+          ...(passwordHash ? { passwordHash } : {}),
+          reference,
+        },
+        select: {
+          id: true,
+          fullName: true,
+          phone: true,
+          email: true,
+          reference: true,
+          createdAt: true,
+        },
+      });
+      await transaction.auditLog.create({
+        data: {
+          businessId: access.actor.businessId,
+          actorId: access.actor.userId,
+          action: "CUSTOMER_CREATED",
+          targetType: "CUSTOMER",
+          targetId: created.id,
+        },
+      });
+      return created;
+    });
+
+    return NextResponse.json(customer, {
+      status: 201,
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch (error) {
+    const mapped = mapPrismaError(
+      error,
+      "A customer with those details already exists.",
+    );
+    if (mapped) {
+      return errorResponse(mapped.message, mapped.status);
+    }
+    throw error;
+  }
 }

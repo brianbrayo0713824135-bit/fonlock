@@ -38,12 +38,12 @@ export default function ActivationManager({
       return;
     }
     const response = await fetch(`/api/business/agreements/${id}/activation-code`, { cache: "no-store" });
+    const body = (await response.json().catch(() => ({}))) as { codes?: ActivationCode[]; error?: string };
     if (!response.ok) {
-      setError("Activation history could not be loaded.");
+      setError(body.error ?? `Activation history could not be loaded (HTTP ${response.status}).`);
       setCodes([]);
       return;
     }
-    const body = await response.json() as { codes?: ActivationCode[] };
     setCodes(body.codes ?? []);
   }
 
@@ -61,9 +61,9 @@ export default function ActivationManager({
         headers: { "Content-Type": "application/json" },
         body: "{}",
       });
-      const body = await response.json() as { code?: string; expiresAt?: string; error?: string };
+      const body = (await response.json().catch(() => ({}))) as { code?: string; expiresAt?: string; error?: string };
       if (!response.ok || !body.code || !body.expiresAt) {
-        throw new Error(body.error ?? "Activation code could not be created.");
+        throw new Error(body.error ?? `Activation code could not be created (HTTP ${response.status}).`);
       }
       setNewCode(body.code);
       setExpiresAt(body.expiresAt);
@@ -97,7 +97,10 @@ export default function ActivationManager({
         {!canManage ? (
           <p className="empty-note">You do not have permission to create or revoke device activation codes.</p>
         ) : agreements.length === 0 ? (
-          <p className="empty-note">A customer-accepted active agreement is required.</p>
+          <p className="empty-note">
+            A customer-accepted active agreement is required before generating an activation code.{" "}
+            <a href="/dashboard/agreements">Create or share an agreement</a>.
+          </p>
         ) : (
           <>
             <label className="form-field">

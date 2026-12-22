@@ -10,6 +10,7 @@ import {
   type InstalmentFrequency,
 } from "@/lib/finance";
 import { prisma } from "@/lib/prisma";
+import { mapPrismaError } from "@/lib/prisma-errors";
 import { readBoundedJson } from "@/lib/request-body";
 
 export const runtime = "nodejs";
@@ -196,55 +197,81 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return errorResponse("Customer or assigned device not found.", 404);
   }
 
+  const existingOpenAgreement = await prisma.financingAgreement.findFirst({
+    where: {
+      businessId: access.actor.businessId,
+      deviceId: assignedDevice.id,
+      status: { in: ["DRAFT", "ACTIVE", "DISPUTED"] },
+    },
+    select: { agreementNumber: true, status: true },
+  });
+  if (existingOpenAgreement) {
+    return errorResponse(
+      `This device already has an open agreement (${existingOpenAgreement.agreementNumber}, ${existingOpenAgreement.status}).`,
+      409,
+    );
+  }
+
   const agreementNumber =
     `FL-${startsAt.toISOString().slice(0, 10).replace(/-/g, "")}-` +
     randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase();
-  const agreement = await prisma.$transaction(async (transaction) => {
-    const created = await transaction.financingAgreement.create({
-      data: {
-        businessId: access.actor.businessId,
-        customerId: input.customerId as string,
-        deviceId: assignedDevice.id,
-        agreementNumber,
-        originalPrice: new Prisma.Decimal(formatKesCents(originalPrice)),
-        deposit: new Prisma.Decimal(formatKesCents(deposit)),
-        financedAmount: new Prisma.Decimal(formatKesCents(financedAmount)),
-        instalmentAmount: new Prisma.Decimal(
-          formatKesCents(instalmentAmount),
-        ),
-        frequency,
-        startsAt,
-        gracePeriodDays,
-        endsAt: instalments.at(-1)?.dueAt ?? null,
-        status: "DRAFT",
-      },
-    });
-
-    if (instalments.length > 0) {
-      await transaction.instalment.createMany({
-        data: instalments.map((instalment) => ({
+  try {
+    const agreement = await prisma.$transaction(async (transaction) => {
+      const created = await transaction.financingAgreement.create({
+        data: {
           businessId: access.actor.businessId,
-          agreementId: created.id,
-          sequence: instalment.sequence,
-          amount: new Prisma.Decimal(instalment.amount),
-          dueAt: instalment.dueAt,
-        })),
+          customerId: input.customerId as string,
+          deviceId: assignedDevice.id,
+          agreementNumber,
+          originalPrice: new Prisma.Decimal(formatKesCents(originalPrice)),
+          deposit: new Prisma.Decimal(formatKesCents(deposit)),
+          financedAmount: new Prisma.Decimal(formatKesCents(financedAmount)),
+          instalmentAmount: new Prisma.Decimal(
+            formatKesCents(instalmentAmount),
+          ),
+          frequency,
+          startsAt,
+          gracePeriodDays,
+          endsAt: instalments.at(-1)?.dueAt ?? null,
+          status: "DRAFT",
+        },
       });
-    }
-    await transaction.auditLog.create({
-      data: {
-        businessId: access.actor.businessId,
-        actorId: access.actor.userId,
-        action: "AGREEMENT_CREATED",
-        targetType: "FINANCING_AGREEMENT",
-        targetId: created.id,
-      },
-    });
-    return created;
-  });
 
-  return NextResponse.json(agreement, {
-    status: 201,
-    headers: { "Cache-Control": "no-store" },
-  });
+      if (instalments.length > 0) {
+        await transaction.instalment.createMany({
+          data: instalments.map((instalment) => ({
+            businessId: access.actor.businessId,
+            agreementId: created.id,
+            sequence: instalment.sequence,
+            amount: new Prisma.Decimal(instalment.amount),
+            dueAt: instalment.dueAt,
+          })),
+        });
+      }
+      await transaction.auditLog.create({
+        data: {
+          businessId: access.actor.businessId,
+          actorId: access.actor.userId,
+          action: "AGREEMENT_CREATED",
+          targetType: "FINANCING_AGREEMENT",
+          targetId: created.id,
+        },
+      });
+      return created;
+    });
+
+    return NextResponse.json(agreement, {
+      status: 201,
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch (error) {
+    const mapped = mapPrismaError(
+      error,
+      "An agreement with that number already exists.",
+    );
+    if (mapped) {
+      return errorResponse(mapped.message, mapped.status);
+    }
+    throw error;
+  }
 }

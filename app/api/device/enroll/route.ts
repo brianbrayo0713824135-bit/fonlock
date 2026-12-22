@@ -6,6 +6,7 @@ import {
   DEVICE_CONSENT_VERSION,
 } from "@/lib/device-credentials";
 import { prisma } from "@/lib/prisma";
+import { mapPrismaError } from "@/lib/prisma-errors";
 import { readBoundedJson } from "@/lib/request-body";
 
 export const runtime = "nodejs";
@@ -61,7 +62,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const enrollmentId = randomUUID();
   const deviceCredentialId = randomUUID();
 
-  const result = await prisma.$transaction(async (transaction) => {
+  let result: "invalid" | "expired" | "agreement-inactive" | "device-released" | "enrolled";
+  try {
+    result = await prisma.$transaction(async (transaction) => {
     const activation = await transaction.activationCode.findUnique({
       where: { codeHash: tokenHash },
       select: {
@@ -169,7 +172,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       },
     });
     return "enrolled" as const;
-  });
+    });
+  } catch (error) {
+    const mapped = mapPrismaError(error);
+    if (mapped) {
+      return errorResponse(mapped.message, mapped.status);
+    }
+    throw error;
+  }
 
   if (result === "invalid") {
     return errorResponse("Activation code is invalid.", 404);

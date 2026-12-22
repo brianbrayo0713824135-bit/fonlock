@@ -13,7 +13,12 @@ test("device report accepts bounded self-reported compatibility and security fie
     secureLockScreenReported: true,
     storageEncryptionStatusReported: "ACTIVE",
     networkConnectedReported: true,
-    appCapabilities: ["REPORTING_ONLY", "CUSTOMER_ACCOUNT"],
+    appCapabilities: [
+      "REPORTING_ONLY",
+      "CUSTOMER_ACCOUNT",
+      "MPESA_STK_REQUEST",
+      "DEVICE_OWNER_COMMAND_ACK",
+    ],
   });
 
   assert.equal(parsed.valid, true);
@@ -22,6 +27,8 @@ test("device report accepts bounded self-reported compatibility and security fie
     assert.deepEqual(parsed.report.appCapabilities, [
       "REPORTING_ONLY",
       "CUSTOMER_ACCOUNT",
+      "MPESA_STK_REQUEST",
+      "DEVICE_OWNER_COMMAND_ACK",
     ]);
   }
 });

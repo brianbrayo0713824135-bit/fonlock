@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">FonLock</string>
-    <string name="device_admin_description">FonLock reports managed-device enrollment status. It does not apply device restrictions.</string>
+    <string name="device_admin_description">FonLock manages financed-device enrollment status and authorised Device Owner commands under disclosed financing terms.</string>
 </resources>

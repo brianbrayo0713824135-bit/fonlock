@@ -2,6 +2,7 @@ export const DEVICE_APP_CAPABILITIES = [
   "REPORTING_ONLY",
   "CUSTOMER_ACCOUNT",
   "MPESA_STK_REQUEST",
+  "DEVICE_OWNER_COMMAND_ACK",
 ] as const;
 
 export type DeviceAppCapability = (typeof DEVICE_APP_CAPABILITIES)[number];

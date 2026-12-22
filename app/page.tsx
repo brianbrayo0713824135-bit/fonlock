@@ -27,7 +27,7 @@ const faqs = [
   ["What is FonLock?", "FonLock is a device-financing operations platform for businesses and their customers."],
   ["Does installation make a device Device Owner?", "No. Ordinary app installation does not grant Device Owner privileges. Special provisioning requires supported hardware, procedures and appropriate authorization."],
   ["When is a payment confirmed?", "Only after the server validates a reconciled provider confirmation. An STK prompt or request is not proof of payment."],
-  ["Is a customer APK available now?", "Not until a verified, owner-signed production APK is published. An unsigned release candidate must not be installed as a customer release."],
+  ["Is a customer APK available now?", "Yes. The latest owner-signed Android APK (0.1.2) is available directly from the download section below, with checksum and installation details on the release page."],
 ];
 
 export default function Home() {
@@ -114,7 +114,7 @@ export default function Home() {
         <div>
           <p className="eyebrow">ANDROID APPLICATION</p>
           <h2>FonLock Mobile</h2>
-          <p>Package <code>com.fonlock.mobile</code> • Version <strong>0.1.0 (1)</strong></p>
+          <p>Package <code>com.fonlock.mobile</code> • Version <strong>0.1.2 (3)</strong></p>
         </div>
         <div className="apk-status" role="status">
           <strong>Latest signed Android release: 0.1.2 (3)</strong>
