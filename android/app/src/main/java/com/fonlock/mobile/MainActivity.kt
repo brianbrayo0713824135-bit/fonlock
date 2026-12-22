@@ -11,6 +11,7 @@ import android.content.ComponentName
 import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -54,6 +55,8 @@ import javax.crypto.spec.SecretKeySpec
 
 class MainActivity : ComponentActivity() {
     private var isDeviceOwner by mutableStateOf(false)
+    private var isDeviceAdmin by mutableStateOf(false)
+    private var deviceAdminActivatedAt by mutableStateOf<String?>(null)
     private var apiBaseUrl by mutableStateOf("")
     private var activationCode by mutableStateOf("")
     private var consentChecked by mutableStateOf(false)
@@ -72,6 +75,15 @@ class MainActivity : ComponentActivity() {
     private var managementRestricted by mutableStateOf(false)
     private lateinit var tokenStore: DeviceTokenStore
     private val executor = Executors.newSingleThreadExecutor()
+    private val addDeviceAdminLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            refreshDeviceAdminStatus()
+            statusMessage = if (isDeviceAdmin) {
+                "Device Administrator activation verified by Android."
+            } else {
+                "Device Administrator was not activated."
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,6 +101,7 @@ class MainActivity : ComponentActivity() {
             .orEmpty()
         managementRestricted = getPreferences(MODE_PRIVATE)
             .getBoolean("managementRestricted", false)
+        refreshDeviceAdminStatus()
 
         setContent {
             FonLockTheme {
@@ -198,6 +211,32 @@ class MainActivity : ComponentActivity() {
                             },
                             style = MaterialTheme.typography.bodyMedium,
                         )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        Text(
+                            text = "Device Administrator",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = if (isDeviceAdmin) {
+                                "DEVICE ADMINISTRATOR ACTIVE"
+                            } else {
+                                "DEVICE ADMINISTRATOR INACTIVE"
+                            },
+                        )
+                        if (isDeviceAdmin) {
+                            Text("Allowed policy: force-lock")
+                            deviceAdminActivatedAt?.let { Text("Activated: $it") }
+                            Text("Android can require deactivation before uninstall. FonLock does not hide uninstall or Android settings.")
+                        } else {
+                            Text("Activate only if you understand and approve the FonLock administration request.")
+                        }
+                        Button(
+                            onClick = { requestDeviceAdministrator() },
+                            enabled = !isWorking,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(if (isDeviceAdmin) "View Device Administrator status" else "ACTIVATE DEVICE ADMINISTRATOR")
+                        }
                         Spacer(modifier = Modifier.height(24.dp))
                         OutlinedTextField(
                             value = apiBaseUrl,
@@ -479,6 +518,7 @@ class MainActivity : ComponentActivity() {
         val policyManager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val owner = policyManager.isDeviceOwnerApp(packageName)
         isDeviceOwner = owner
+        refreshDeviceAdminStatus()
         if (!owner && managementRestricted) {
             managementRestricted = false
             getPreferences(MODE_PRIVATE).edit()
@@ -493,6 +533,43 @@ class MainActivity : ComponentActivity() {
                 // Keep app usable and avoid crashing if OS rejects lock task transition.
             }
         }
+    }
+
+    private fun refreshDeviceAdminStatus() {
+        val admin = ComponentName(this, FonLockAdminReceiver::class.java)
+        val policyManager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        isDeviceAdmin = policyManager.isAdminActive(admin)
+        val prefs = getSharedPreferences("fonlock_dpc", MODE_PRIVATE)
+        val activatedAt = prefs.getLong("deviceAdminActivatedAt", 0L)
+        if (isDeviceAdmin && activatedAt <= 0L) {
+            prefs.edit().putLong("deviceAdminActivatedAt", System.currentTimeMillis()).apply()
+        }
+        val effectiveActivatedAt = if (isDeviceAdmin) {
+            val stamp = if (activatedAt > 0L) activatedAt else prefs.getLong("deviceAdminActivatedAt", System.currentTimeMillis())
+            java.time.Instant.ofEpochMilli(stamp).toString()
+        } else {
+            null
+        }
+        deviceAdminActivatedAt = effectiveActivatedAt
+        isDeviceOwner = policyManager.isDeviceOwnerApp(packageName)
+    }
+
+    private fun requestDeviceAdministrator() {
+        val admin = ComponentName(this, FonLockAdminReceiver::class.java)
+        val policyManager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        refreshDeviceAdminStatus()
+        if (policyManager.isAdminActive(admin)) {
+            statusMessage = "Device Administrator is already active."
+            return
+        }
+        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+            putExtra(
+                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                "FonLock requests Device Administrator permission for force-lock payment enforcement on properly authorised financed devices. This is not Device Owner and does not grant hidden persistent control.",
+            )
+        }
+        addDeviceAdminLauncher.launch(intent)
     }
 
     override fun onDestroy() {
@@ -1098,6 +1175,11 @@ class MainActivity : ComponentActivity() {
             .put("CUSTOMER_ACCOUNT")
             .put("MPESA_STK_REQUEST")
             .put("DEVICE_OWNER_COMMAND_ACK")
+            .put("DEVICE_ADMINISTRATOR")
+        val dpcPrefs = getSharedPreferences("fonlock_dpc", MODE_PRIVATE)
+        val adminActivatedAt = dpcPrefs.getLong("deviceAdminActivatedAt", 0L)
+        val adminPolicies = JSONArray().put("force-lock")
+        val adminLastEvent = dpcPrefs.getString("deviceAdminLastEvent", null)
 
         return JSONObject()
             .put("manufacturer", Build.MANUFACTURER.take(80))
@@ -1114,6 +1196,10 @@ class MainActivity : ComponentActivity() {
                     == true,
             )
             .put("appCapabilities", appCapabilities)
+            .put("deviceAdminActive", isDeviceAdmin)
+            .put("deviceAdminActivatedAt", if (adminActivatedAt > 0L) Instant.ofEpochMilli(adminActivatedAt).toString() else JSONObject.NULL)
+            .put("deviceAdminPolicies", adminPolicies)
+            .put("deviceAdminLastEvent", adminLastEvent ?: JSONObject.NULL)
     }
 
     private fun validatedBaseUrl(value: String): String? {

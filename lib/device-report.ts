@@ -3,6 +3,7 @@ export const DEVICE_APP_CAPABILITIES = [
   "CUSTOMER_ACCOUNT",
   "MPESA_STK_REQUEST",
   "DEVICE_OWNER_COMMAND_ACK",
+  "DEVICE_ADMINISTRATOR",
 ] as const;
 
 export type DeviceAppCapability = (typeof DEVICE_APP_CAPABILITIES)[number];
@@ -23,6 +24,10 @@ export type DeviceReportInput = {
   storageEncryptionStatusReported: StorageEncryptionStatus | null;
   networkConnectedReported: boolean | null;
   appCapabilities: DeviceAppCapability[];
+  deviceAdminActive: boolean | null;
+  deviceAdminActivatedAt: string | null;
+  deviceAdminPolicies: string[];
+  deviceAdminLastEvent: string | null;
 };
 
 type OptionalText = { valid: true; value: string | null } | { valid: false };
@@ -92,6 +97,14 @@ export function parseDeviceReport(
       : input.storageEncryptionStatusReported;
   const appCapabilities =
     input.appCapabilities === undefined ? [] : input.appCapabilities;
+  const deviceAdminActive = optionalBoolean(input.deviceAdminActive);
+  const deviceAdminActivatedAt = optionalText(
+    input.deviceAdminActivatedAt,
+    64,
+  );
+  const deviceAdminPolicies =
+    input.deviceAdminPolicies === undefined ? [] : input.deviceAdminPolicies;
+  const deviceAdminLastEvent = optionalText(input.deviceAdminLastEvent, 64);
 
   if (
     !manufacturer.valid ||
@@ -114,6 +127,14 @@ export function parseDeviceReport(
     !Array.isArray(appCapabilities) ||
     appCapabilities.length > DEVICE_APP_CAPABILITIES.length ||
     appCapabilities.some((capability) => !isDeviceAppCapability(capability))
+    || !deviceAdminActive.valid
+    || !deviceAdminActivatedAt.valid
+    || !deviceAdminLastEvent.valid
+    || !Array.isArray(deviceAdminPolicies)
+    || deviceAdminPolicies.length > 20
+    || deviceAdminPolicies.some((policy) => typeof policy !== "string" || policy.length > 64)
+    || (deviceAdminActivatedAt.value !== null &&
+      Number.isNaN(Date.parse(deviceAdminActivatedAt.value)))
   ) {
     return { valid: false, error: "Device report fields are invalid." };
   }
@@ -133,6 +154,12 @@ export function parseDeviceReport(
       appCapabilities: [
         ...new Set(appCapabilities.filter(isDeviceAppCapability)),
       ],
+      deviceAdminActive: deviceAdminActive.value,
+      deviceAdminActivatedAt: deviceAdminActivatedAt.value,
+      deviceAdminPolicies: [
+        ...new Set(deviceAdminPolicies.filter((policy): policy is string => typeof policy === "string")),
+      ],
+      deviceAdminLastEvent: deviceAdminLastEvent.value,
     },
   };
 }

@@ -82,6 +82,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         businessId: authentication.businessId,
         deviceId: authentication.deviceId,
         ...report,
+        deviceAdminActivatedAt: report.deviceAdminActivatedAt
+          ? new Date(report.deviceAdminActivatedAt)
+          : null,
         checkedAt: now,
       },
     });

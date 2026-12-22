@@ -27,6 +27,10 @@ export type DeviceRow = {
     storageEncryptionStatusReported: string | null;
     networkConnectedReported: boolean | null;
     appCapabilities: string[];
+    deviceAdminActive: boolean | null;
+    deviceAdminActivatedAt: string | null;
+    deviceAdminPolicies: string[];
+    deviceAdminLastEvent: string | null;
     checkedAt: string;
   }>;
 };
@@ -352,6 +356,23 @@ export default function DeviceManager({
                                       ? "Reported connected"
                                       : "Reported offline"}
                                 </li>
+                                <li>
+                                  Device Administrator:{" "}
+                                  {report.deviceAdminActive === null
+                                    ? "Not reported"
+                                    : report.deviceAdminActive
+                                      ? "Active"
+                                      : "Inactive"}
+                                </li>
+                                {report.deviceAdminActivatedAt ? (
+                                  <li>Administrator activated: {new Date(report.deviceAdminActivatedAt).toLocaleString("en-KE")}</li>
+                                ) : null}
+                                {report.deviceAdminPolicies.length > 0 ? (
+                                  <li>Permitted policies: {report.deviceAdminPolicies.join(", ")}</li>
+                                ) : null}
+                                {report.deviceAdminLastEvent ? (
+                                  <li>Administrator event: {report.deviceAdminLastEvent}</li>
+                                ) : null}
                                 <li>
                                   App features:{" "}
                                   {report.appCapabilities.join(", ") || "Not reported"}
