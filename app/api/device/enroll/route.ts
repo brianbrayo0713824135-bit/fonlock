@@ -70,6 +70,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         agreementId: true,
         expiresAt: true,
         usedAt: true,
+        revokedAt: true,
         agreement: {
           select: {
             status: true,
@@ -91,11 +92,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     `);
     const currentActivation = await transaction.activationCode.findUnique({
       where: { id: activation.id },
-      select: { expiresAt: true, usedAt: true },
+      select: { expiresAt: true, usedAt: true, revokedAt: true },
     });
     if (
       !currentActivation ||
       currentActivation.usedAt !== null ||
+      currentActivation.revokedAt !== null ||
       currentActivation.expiresAt <= now
     ) {
       return "expired" as const;
