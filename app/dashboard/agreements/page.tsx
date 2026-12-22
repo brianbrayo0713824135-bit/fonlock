@@ -5,12 +5,13 @@ import AgreementManager, {
 import type { CustomerOption } from "@/components/DeviceManager";
 import LogoutButton from "@/components/LogoutButton";
 import { requireBusinessPageContext } from "@/lib/page-auth";
+import { hasBusinessPermission } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
 
 export default async function AgreementsPage() {
-  const context = await requireBusinessPageContext();
+  const context = await requireBusinessPageContext("agreements.read");
   const [customerRecords, deviceRecords, agreementRecords, business] =
     await Promise.all([
       prisma.customer.findMany({
@@ -84,6 +85,16 @@ export default async function AgreementsPage() {
         </p>
         <AgreementManager
           agreements={agreements}
+          canManageAgreements={hasBusinessPermission(
+            context.role,
+            context.permissions,
+            "agreements.write",
+          )}
+          canManageDevices={hasBusinessPermission(
+            context.role,
+            context.permissions,
+            "devices.write",
+          )}
           customers={customers}
           devices={devices}
         />

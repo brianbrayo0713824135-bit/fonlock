@@ -15,14 +15,18 @@ const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const LOGIN_WINDOW_MINUTES = 15;
 const LOGIN_ATTEMPT_LIMIT = 10;
 
-export type AuthContext = {
+type AuthIdentity = {
   userId: string;
   role: UserRole;
   businessId: string | null;
   sessionId: string;
 };
 
-type AccessClaims = AuthContext & {
+export type AuthContext = AuthIdentity & {
+  permissions: string[];
+};
+
+type AccessClaims = AuthIdentity & {
   iat: number;
   exp: number;
   iss: "fonlock";
@@ -35,6 +39,7 @@ type SessionUser = {
   role: UserRole;
   businessId: string | null;
   isActive: boolean;
+  permissions: string[];
   business: { status: "PENDING" | "ACTIVE" | "SUSPENDED" } | null;
 };
 
@@ -58,10 +63,13 @@ export function accessCookieName(): string {
   return cookieNames().access;
 }
 
-function createAccessToken(context: AuthContext): string {
+function createAccessToken(context: AuthIdentity): string {
   const now = Math.floor(Date.now() / 1000);
   const claims: AccessClaims = {
-    ...context,
+    userId: context.userId,
+    role: context.role,
+    businessId: context.businessId,
+    sessionId: context.sessionId,
     iat: now,
     exp: now + ACCESS_TOKEN_TTL_SECONDS,
     iss: "fonlock",
@@ -166,7 +174,7 @@ export function verifyAccessToken(token: string): AccessClaims | null {
 
 function setAuthCookies(
   response: NextResponse,
-  context: AuthContext,
+  context: AuthIdentity,
   refreshToken: string,
   refreshExpiresAt: Date,
 ): void {
@@ -416,6 +424,7 @@ export async function getAuthContextFromAccessToken(
     role: session.user.role,
     businessId: session.user.businessId,
     sessionId: session.id,
+    permissions: session.user.permissions,
   };
 }
 

@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 export const runtime = "nodejs";
 
 export default async function PaymentsPage() {
-  const context = await requireBusinessPageContext();
+  const context = await requireBusinessPageContext("payments.read");
   const [records, business] = await Promise.all([
     prisma.payment.findMany({
       where: { businessId: context.businessId },

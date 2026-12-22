@@ -4,12 +4,13 @@ import DeviceManager, {
 } from "@/components/DeviceManager";
 import LogoutButton from "@/components/LogoutButton";
 import { requireBusinessPageContext } from "@/lib/page-auth";
+import { hasBusinessPermission } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
 
 export default async function DevicesPage() {
-  const context = await requireBusinessPageContext();
+  const context = await requireBusinessPageContext("devices.read");
   const [customerRecords, deviceRecords, business] = await Promise.all([
     prisma.customer.findMany({
       where: { businessId: context.businessId },
@@ -84,7 +85,15 @@ export default async function DevicesPage() {
         <p className="dashboard-subtitle">
           Device registration does not enrol or restrict a phone. Enrolled devices report status only.
         </p>
-        <DeviceManager customers={customers} devices={devices} />
+        <DeviceManager
+          canManage={hasBusinessPermission(
+            context.role,
+            context.permissions,
+            "devices.write",
+          )}
+          customers={customers}
+          devices={devices}
+        />
       </section>
     </main>
   );

@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { requireBusinessScope, TenantAccessError } from "../lib/authorization";
 import { parseCustomerInput } from "../lib/customer";
+import {
+  hasBusinessPermission,
+  parseBusinessPermissions,
+} from "../lib/permissions";
 
 test("business staff are scoped to their own business", () => {
   assert.equal(
@@ -33,6 +37,34 @@ test("super-admins need a separate explicit access path", () => {
       ),
     TenantAccessError,
   );
+});
+
+test("business administrators retain access while staff need explicit permissions", () => {
+  assert.equal(
+    hasBusinessPermission("BUSINESS_ADMIN", [], "customers.write"),
+    true,
+  );
+  assert.equal(
+    hasBusinessPermission("BUSINESS_STAFF", [], "customers.write"),
+    false,
+  );
+  assert.equal(
+    hasBusinessPermission(
+      "BUSINESS_STAFF",
+      ["customers.read", "customers.write"],
+      "customers.write",
+    ),
+    true,
+  );
+});
+
+test("staff permissions reject unknown grants and remove duplicates", () => {
+  assert.deepEqual(
+    parseBusinessPermissions(["customers.read", "customers.read"]),
+    ["customers.read"],
+  );
+  assert.equal(parseBusinessPermissions(["platform.admin"]), null);
+  assert.equal(parseBusinessPermissions("customers.read"), null);
 });
 
 test("customer edits normalize optional contact fields", () => {

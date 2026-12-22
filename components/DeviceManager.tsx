@@ -32,9 +32,11 @@ export type DeviceRow = {
 export default function DeviceManager({
   customers,
   devices,
+  canManage,
 }: {
   customers: CustomerOption[];
   devices: DeviceRow[];
+  canManage: boolean;
 }) {
   const router = useRouter();
   const [customerId, setCustomerId] = useState(customers[0]?.id ?? "");
@@ -80,7 +82,8 @@ export default function DeviceManager({
 
   return (
     <div className="manager-layout">
-      <form className="manager-form" onSubmit={submit}>
+      {canManage ? (
+        <form className="manager-form" onSubmit={submit}>
         <h2>Register device</h2>
         {customers.length === 0 ? (
           <p className="empty-note">
@@ -147,7 +150,8 @@ export default function DeviceManager({
         >
           {submitting ? "Saving..." : "Register device"}
         </button>
-      </form>
+        </form>
+      ) : null}
 
       <section className="records-panel" aria-labelledby="device-list-title">
         <h2 id="device-list-title">Devices</h2>

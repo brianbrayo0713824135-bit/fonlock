@@ -3,12 +3,13 @@ import CustomerManager, {
 } from "@/components/CustomerManager";
 import LogoutButton from "@/components/LogoutButton";
 import { requireBusinessPageContext } from "@/lib/page-auth";
+import { hasBusinessPermission } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
 
 export const runtime = "nodejs";
 
 export default async function CustomersPage() {
-  const context = await requireBusinessPageContext();
+  const context = await requireBusinessPageContext("customers.read");
   const records = await prisma.customer.findMany({
     where: { businessId: context.businessId },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -49,7 +50,14 @@ export default async function CustomersPage() {
         <p className="dashboard-subtitle">
           Customer records are isolated to your business.
         </p>
-        <CustomerManager customers={customers} />
+        <CustomerManager
+          canManage={hasBusinessPermission(
+            context.role,
+            context.permissions,
+            "customers.write",
+          )}
+          customers={customers}
+        />
       </section>
     </main>
   );

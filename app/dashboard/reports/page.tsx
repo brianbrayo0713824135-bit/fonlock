@@ -17,7 +17,7 @@ function nairobiDate(now: Date): string {
 }
 
 export default async function ReportsPage() {
-  const context = await requireBusinessPageContext();
+  const context = await requireBusinessPageContext("reports.export");
   const business = await prisma.business.findUnique({
     where: { id: context.businessId },
     select: { name: true },

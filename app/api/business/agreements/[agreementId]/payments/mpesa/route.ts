@@ -60,7 +60,7 @@ export async function POST(
     return errorResponse("Agreement ID is invalid.", 400);
   }
 
-  const access = await getTenantActor(request);
+  const access = await getTenantActor(request, "payments.write");
   let businessId: string;
   let actorId: string | null;
   let deviceCredentialId: string | null = null;

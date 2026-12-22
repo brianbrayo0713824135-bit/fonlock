@@ -6,8 +6,14 @@ import {
   getAuthContextFromAccessToken,
   type AuthContext,
 } from "@/lib/auth";
+import {
+  hasBusinessPermission,
+  type BusinessPermission,
+} from "@/lib/permissions";
 
-export async function requireBusinessPageContext(): Promise<
+export async function requireBusinessPageContext(
+  requiredPermission: BusinessPermission,
+): Promise<
   AuthContext & { businessId: string }
 > {
   const cookieStore = await cookies();
@@ -18,6 +24,15 @@ export async function requireBusinessPageContext(): Promise<
     redirect("/login");
   }
   if (context.role === "SUPER_ADMIN" || context.businessId === null) {
+    redirect("/dashboard");
+  }
+  if (
+    !hasBusinessPermission(
+      context.role,
+      context.permissions,
+      requiredPermission,
+    )
+  ) {
     redirect("/dashboard");
   }
   return context as AuthContext & { businessId: string };
