@@ -10,7 +10,8 @@
     "test": "tsx --test tests/*.test.ts",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
-    "db:migrate": "prisma migrate deploy"
+    "db:migrate": "prisma migrate deploy",
+    "db:bootstrap-super-admin": "tsx scripts/bootstrap-super-admin.ts"
   },
   "dependencies": {
     "@prisma/client": "6.12.0",

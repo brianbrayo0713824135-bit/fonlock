@@ -28,6 +28,10 @@ export default function Home() {
           <span>FonLock</span>
         </a>
         <span className="topbar-note">Smart Device Management</span>
+        <nav className="nav-actions" aria-label="Account">
+          <a className="nav-login" href="/login">Sign in</a>
+          <a className="button-primary button-small" href="/register">Register business</a>
+        </nav>
       </header>
 
       <section className="hero">

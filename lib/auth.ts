@@ -54,6 +54,10 @@ function cookieNames() {
   };
 }
 
+export function accessCookieName(): string {
+  return cookieNames().access;
+}
+
 function createAccessToken(context: AuthContext): string {
   const now = Math.floor(Date.now() / 1000);
   const claims: AccessClaims = {
@@ -372,10 +376,9 @@ async function revokeSession(
   });
 }
 
-export async function getAuthContext(
-  request: NextRequest,
+export async function getAuthContextFromAccessToken(
+  accessToken: string | undefined,
 ): Promise<AuthContext | null> {
-  const accessToken = request.cookies.get(cookieNames().access)?.value;
   if (!accessToken) {
     return null;
   }
@@ -414,6 +417,14 @@ export async function getAuthContext(
     businessId: session.user.businessId,
     sessionId: session.id,
   };
+}
+
+export async function getAuthContext(
+  request: NextRequest,
+): Promise<AuthContext | null> {
+  return getAuthContextFromAccessToken(
+    request.cookies.get(cookieNames().access)?.value,
+  );
 }
 
 export async function rotateRefreshSession(
