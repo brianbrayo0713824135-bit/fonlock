@@ -39,12 +39,12 @@ jobs:
         run: |
           apk="android/app/build/outputs/apk/debug/app-debug.apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.fonlock.mobile' versionCode='7' versionName='0.1.6'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.fonlock.mobile' versionCode='8' versionName='0.1.7'"
       - name: Verify unsigned release APK
         run: |
           apk="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           test -f "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.fonlock.mobile' versionCode='7' versionName='0.1.6'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "package: name='com.fonlock.mobile' versionCode='8' versionName='0.1.7'"
           if "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"; then
             echo "Expected the CI release candidate to remain unsigned." >&2
             exit 1
