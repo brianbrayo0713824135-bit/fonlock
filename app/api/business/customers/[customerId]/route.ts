@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { hasTrustedOrigin } from "@/lib/auth";
 import { parseCustomerInput } from "@/lib/customer";
+import { hashPassword } from "@/lib/password";
 import { prisma } from "@/lib/prisma";
 import { readBoundedJson } from "@/lib/request-body";
 import { getTenantActor } from "@/lib/tenant-api";
@@ -60,6 +61,14 @@ export async function PUT(
   if (!customerInput) {
     return errorResponse("Customer fields are invalid.", 400);
   }
+  const accountPassword =
+    typeof (body.value as Record<string, unknown>).accountPassword === "string"
+      ? (body.value as Record<string, unknown>).accountPassword as string
+      : null;
+  if (accountPassword !== null && (!customerInput.email || accountPassword.length < 12)) {
+    return errorResponse("A customer account password requires email and at least 12 characters.", 400);
+  }
+  const passwordHash = accountPassword ? await hashPassword(accountPassword) : undefined;
 
   const result = await prisma.$transaction(async (transaction) => {
     const updated = await transaction.customer.updateMany({
@@ -67,7 +76,7 @@ export async function PUT(
         id: customerId,
         businessId: access.actor.businessId,
       },
-      data: customerInput,
+      data: { ...customerInput, ...(passwordHash ? { passwordHash } : {}) },
     });
     if (updated.count !== 1) {
       return null;
