@@ -381,6 +381,12 @@ export default async function DashboardPage() {
             <span><strong>Reports</strong><small>Export a date-bounded payment ledger</small></span>
             <span aria-hidden="true">→</span>
           </a>
+          {context.role === "BUSINESS_ADMIN" ? (
+            <a className="dashboard-link-card" href="/dashboard/settings">
+              <span><strong>Business settings</strong><small>Update organization contact details</small></span>
+              <span aria-hidden="true">→</span>
+            </a>
+          ) : null}
         </div>
         <div className="dashboard-link-grid">
           <section className="records-panel">

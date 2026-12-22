@@ -5,6 +5,7 @@ import { requireBusinessScope } from "@/lib/authorization";
 export type TenantActor = {
   businessId: string;
   userId: string;
+  role: "BUSINESS_ADMIN" | "BUSINESS_STAFF";
 };
 
 export type TenantActorResult =
@@ -27,6 +28,7 @@ export async function getTenantActor(
     actor: {
       businessId: requireBusinessScope(context, context.businessId),
       userId: context.userId,
+      role: context.role,
     },
   };
 }
