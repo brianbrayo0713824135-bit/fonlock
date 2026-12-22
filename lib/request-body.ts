@@ -7,31 +7,21 @@ export async function readBoundedJson(
   request: Request,
   maxBytes = 4096,
 ): Promise<JsonBodyResult> {
-  const reader = request.body?.getReader();
-  if (!reader) {
+  let text: string;
+  try {
+    text = await request.text();
+  } catch {
     return { kind: "invalid" };
   }
 
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      break;
-    }
-
-    totalBytes += value.byteLength;
-    if (totalBytes > maxBytes) {
-      await reader.cancel();
-      return { kind: "too-large" };
-    }
-    chunks.push(value);
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    return { kind: "too-large" };
   }
 
   try {
     return {
       kind: "ok",
-      value: JSON.parse(Buffer.concat(chunks, totalBytes).toString("utf8")),
+      value: JSON.parse(text),
     };
   } catch {
     return { kind: "invalid" };
