@@ -7,18 +7,19 @@ export async function readBoundedJson(
   request: Request,
   maxBytes = 4096,
 ): Promise<JsonBodyResult> {
-  let text: string;
+  let bytes: ArrayBuffer;
   try {
-    text = await request.text();
+    bytes = await request.arrayBuffer();
   } catch {
     return { kind: "invalid" };
   }
 
-  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+  if (bytes.byteLength > maxBytes) {
     return { kind: "too-large" };
   }
 
   try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^\uFEFF/, "");
     return {
       kind: "ok",
       value: JSON.parse(text),

@@ -35,6 +35,9 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
@@ -921,28 +924,31 @@ class MainActivity : ComponentActivity() {
         bearerToken: String? = null,
         idempotencyKey: String? = null,
     ): JSONObject {
-        val connection = URL(endpoint).openConnection() as HttpURLConnection
-        connection.requestMethod = "POST"
-        connection.connectTimeout = 10_000
-        connection.readTimeout = 15_000
-        connection.instanceFollowRedirects = false
-        connection.doOutput = true
-        connection.setRequestProperty("Content-Type", "application/json")
-        if (bearerToken != null) {
-            connection.setRequestProperty("Authorization", "Bearer $bearerToken")
-        }
-        if (idempotencyKey != null) {
-            connection.setRequestProperty("Idempotency-Key", idempotencyKey)
-        }
+        var connection: HttpURLConnection? = null
         try {
-            connection.outputStream.use { output ->
+            connection = URL(endpoint).openConnection() as HttpURLConnection
+            connection!!.requestMethod = "POST"
+            connection!!.connectTimeout = 15_000
+            connection!!.readTimeout = 30_000
+            connection!!.instanceFollowRedirects = false
+            connection!!.doOutput = true
+            connection!!.setRequestProperty("Content-Type", "application/json")
+            connection!!.setRequestProperty("Accept", "application/json")
+            connection!!.setRequestProperty("User-Agent", "FonLock-Android/0.1.1")
+            if (bearerToken != null) {
+                connection!!.setRequestProperty("Authorization", "Bearer $bearerToken")
+            }
+            if (idempotencyKey != null) {
+                connection!!.setRequestProperty("Idempotency-Key", idempotencyKey)
+            }
+            connection!!.outputStream.use { output ->
                 output.write(payload.toString().toByteArray(Charsets.UTF_8))
             }
-            val status = connection.responseCode
+            val status = connection!!.responseCode
             val stream = if (status in 200..299) {
-                connection.inputStream
+                connection!!.inputStream
             } else {
-                connection.errorStream
+                connection!!.errorStream
             }
             val responseBody = stream?.bufferedReader()?.use { it.readText() } ?: ""
             val response = if (responseBody.isBlank()) JSONObject() else JSONObject(responseBody)
@@ -950,24 +956,35 @@ class MainActivity : ComponentActivity() {
                 throw IOException(response.optString("error", "Request failed with HTTP $status."))
             }
             return response
+        } catch (error: UnknownHostException) {
+            throw IOException("FonLock server DNS/network lookup failed.", error)
+        } catch (error: SocketTimeoutException) {
+            throw IOException("FonLock server timed out.", error)
+        } catch (error: SSLException) {
+            throw IOException("FonLock HTTPS certificate/TLS validation failed.", error)
+        } catch (error: java.io.FileNotFoundException) {
+            throw IOException("FonLock API endpoint was not found.", error)
         } finally {
-            connection.disconnect()
+            connection?.disconnect()
         }
     }
 
     private fun getJson(endpoint: String, bearerToken: String): JSONObject {
-        val connection = URL(endpoint).openConnection() as HttpURLConnection
-        connection.requestMethod = "GET"
-        connection.connectTimeout = 10_000
-        connection.readTimeout = 15_000
-        connection.instanceFollowRedirects = false
-        connection.setRequestProperty("Authorization", "Bearer $bearerToken")
+        var connection: HttpURLConnection? = null
         try {
-            val status = connection.responseCode
+            connection = URL(endpoint).openConnection() as HttpURLConnection
+            connection!!.requestMethod = "GET"
+            connection!!.connectTimeout = 15_000
+            connection!!.readTimeout = 30_000
+            connection!!.instanceFollowRedirects = false
+            connection!!.setRequestProperty("Accept", "application/json")
+            connection!!.setRequestProperty("User-Agent", "FonLock-Android/0.1.1")
+            connection!!.setRequestProperty("Authorization", "Bearer $bearerToken")
+            val status = connection!!.responseCode
             val stream = if (status in 200..299) {
-                connection.inputStream
+                connection!!.inputStream
             } else {
-                connection.errorStream
+                connection!!.errorStream
             }
             val responseBody = stream?.bufferedReader()?.use { it.readText() } ?: ""
             val response = if (responseBody.isBlank()) JSONObject() else JSONObject(responseBody)
@@ -975,8 +992,14 @@ class MainActivity : ComponentActivity() {
                 throw IOException(response.optString("error", "Request failed with HTTP $status."))
             }
             return response
+        } catch (error: UnknownHostException) {
+            throw IOException("FonLock server DNS/network lookup failed.", error)
+        } catch (error: SocketTimeoutException) {
+            throw IOException("FonLock server timed out.", error)
+        } catch (error: SSLException) {
+            throw IOException("FonLock HTTPS certificate/TLS validation failed.", error)
         } finally {
-            connection.disconnect()
+            connection?.disconnect()
         }
     }
 
