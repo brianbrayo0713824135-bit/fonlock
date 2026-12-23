@@ -27,7 +27,7 @@ const faqs = [
   ["What is FonLock?", "FonLock is a device-financing operations platform for businesses and their customers."],
   ["Does installation make a device Device Owner?", "No. Ordinary app installation does not grant Device Owner privileges. Special provisioning requires supported hardware, procedures and appropriate authorization."],
   ["When is a payment confirmed?", "Only after the server validates a reconciled provider confirmation. An STK prompt or request is not proof of payment."],
-  ["Is a customer APK available now?", "Yes. The latest owner-signed Android APK (0.1.6) is available directly from the download section below, with checksum and installation details on the release page."],
+  ["Is a customer APK available now?", "Yes. The latest owner-signed Android APK (0.1.7) is available directly from the download section below, with checksum and installation details on the release page."],
 ];
 
 export default function Home() {
@@ -114,14 +114,15 @@ export default function Home() {
         <div>
           <p className="eyebrow">ANDROID APPLICATION</p>
           <h2>FonLock Mobile</h2>
-          <p>Package <code>com.fonlock.mobile</code> • Version <strong>0.1.6 (7)</strong></p>
+          <p>Package <code>com.fonlock.mobile</code> • Version <strong>0.1.7 (8)</strong></p>
         </div>
         <div className="apk-status" role="status">
-          <strong>Latest signed Android release: 0.1.6 (7)</strong>
+          <strong>Latest signed Android release: 0.1.7 (8)</strong>
+          <p><strong>SHA-256:</strong> <code>61670EB89A1C3F0076C8EEBDA959BCCC573D93BC9BEC61086350900B93F2628E</code></p>
           <p>Download the verified customer APK directly, or open the release page for checksum and installation instructions.</p>
           <div className="apk-actions">
             <a className="button-primary" href="https://github.com/brianbrayo0713824135-bit/fonlock/releases/latest/download/app-release.apk">Download APK</a>
-            <a className="button-secondary" href="https://github.com/brianbrayo0713824135-bit/fonlock/releases/tag/v0.1.6-fonlock-7">Release details</a>
+            <a className="button-secondary" href="https://github.com/brianbrayo0713824135-bit/fonlock/releases/tag/v0.1.7-fonlock-8">Release details</a>
           </div>
         </div>
       </section>
